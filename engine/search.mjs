@@ -721,6 +721,14 @@ export function rankSearchCandidates(
         authorityBoost = 3.6;
       }
     }
+    const isLegalQuery = /(?:\bv\.|\bvs\.|\bf\.2d|\bf\.3d|\bf\.4th|\bu\.s\.|\bs\.ct\.|\bscc\b|\bair\s+\d{4}\b|\bcir\.|\bsupreme\s+court\b)/i.test(
+      cleanQuery,
+    );
+    const isPrimaryLegalHost =
+      /(^|\.)(courtlistener\.com|govinfo\.gov|justia\.com|supremecourt\.gov|uscourts\.gov|cafc\.uscourts\.gov|law\.cornell\.edu|supremecourtofindia\.nic\.in|indiankanoon\.org)$/i.test(
+        getHostname(item.url),
+      );
+    const legalBoost = isLegalQuery && isRelevant ? (isPrimaryLegalHost ? 14.0 : -6.0) : 0;
     const isThirdPartyBlogOrCopy =
       !item.isBenchmarkSource &&
       !isPrimarySourceUrl(item.url) &&
@@ -744,7 +752,7 @@ export function rankSearchCandidates(
 
     const freshOk = isWithinFreshness(validDate, maxAgeDays, nowMs);
     let recencyBoost = 0;
-    if (validDate) {
+    if (validDate && !isLegalQuery) {
       const ageDays = (nowMs - Date.parse(`${validDate}T00:00:00Z`)) / 86400000;
       if (Number.isFinite(ageDays) && ageDays >= -1) {
         recencyBoost = Math.max(0, 1.5 - Math.max(0, ageDays) / 365);
@@ -764,6 +772,7 @@ export function rankSearchCandidates(
       exactTitleBoost +
       trustWeight +
       authorityBoost +
+      legalBoost +
       forumPenalty +
       blogPenalty +
       spamPenalty +

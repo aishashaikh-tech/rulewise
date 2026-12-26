@@ -65,6 +65,8 @@ export function stripTags(html) {
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|section|article|header|footer|dd|dt)>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "- ")
+      // Strip inline formatting and SEC XBRL tags without inserting spaces inside numbers/words
+      .replace(/<\/?(?:span|b|i|strong|em|u|small|sup|sub|font|a|ix:[a-z0-9_-]+)\b[^>]*>/gi, "")
       .replace(/<[^>]+>/g, " "),
   )
     .replace(/[ \t\f\v]+/g, " ")
@@ -227,7 +229,7 @@ function hasVersionTimelineCue(text) {
     /\b(?:19\d{2}|20\d{2})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b|\b[0-3]?\d\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(?:19\d{2}|20\d{2})\b/gi,
   );
   const statusCue =
-    /\b(amend(?:ed|ment)|supersed(?:ed|es)|suspend(?:ed|s|sion)|repeal(?:ed)?|effective\s+(?:from|on|date)|until|resumes?|future\s+change|transitional)\b/i.test(
+    /\b(amend(?:ed|ment)|supersed(?:ed|es)|suspend(?:ed|s|sion)|repeal(?:ed)?|replaced\s+on|resumes?\s+on|effective\s+(?:from|on|until|as\s+of|date)|until|future\s+change|transitional)\b/i.test(
       s,
     );
   return statusCue && Boolean(dateMatches && dateMatches.length >= 1);
@@ -515,9 +517,11 @@ function tableHtmlToMarkdown(tableHtml) {
   return { caption, markdown: lines.join("\n") };
 }
 
-function findNearestUnitCue(htmlBefore) {
-  const tail = stripTags(htmlBefore.slice(-600));
-  const m = tail.match(/\(\s*(?:in\s+|amounts?\s+in\s+|dollars?\s+in\s+)?(millions?|billions?|thousands?|crores?|lakhs?|\$\s*in\s+\w+|₹\s*in\s+\w+)[^)]{0,30}\)/i);
+function findNearestUnitCue(htmlBefore, tableMarkdown = "") {
+  const unitRe = /\(\s*(?:in\s+|amounts?\s+in\s+|dollars?\s+in\s+)?(millions?|billions?|thousands?|crores?|lakhs?|\$\s*in\s+\w+|₹\s*in\s+\w+)[^)]{0,30}\)/i;
+  if (unitRe.test(tableMarkdown)) return "";
+  const tail = stripTags(htmlBefore.slice(-900));
+  const m = tail.match(unitRe);
   return m ? m[0] : "";
 }
 
@@ -801,7 +805,7 @@ export function parseDocument({
       rawTable.match(/aria-label=["']([^"']+)["']/i)?.[1] ||
       findNearestHeading(htmlBefore) ||
       `Table ${tableIdx}`;
-    const unitCue = findNearestUnitCue(htmlBefore);
+    const unitCue = findNearestUnitCue(htmlBefore, markdown);
     const content = unitCue ? `Units: ${unitCue}\n\n${markdown}` : markdown;
     const idAttr = rawTable.match(/\bid=["']([^"']+)["']/i)?.[1];
     const sliceId = idAttr

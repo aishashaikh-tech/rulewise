@@ -3,11 +3,11 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T17:15+05:30
+- **Last updated:** 2026-12-26T17:55+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; initial baseline `76b8a3f` (`Initial RULEWISE MVP scaffold`) and first engine commit `7f0db1f` preserved intact. Practice-feedback fixes committed separately on top of `7f0db1f`.
+- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` preserved intact. Deadline sprint (P1–P5) committed separately on top of `e23a09c`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
-- **Competition status:** First `MODE=practice` run completed (`14 of 14` played, **`0 solved`**). Grader feedback for all 14 tasks was analyzed and targeted fixes + 10 new regression tests (28 total passing) were implemented locally. **Do NOT run another `MODE=practice` or `MODE=final` without explicit user approval.**
+- **Competition status:** Latest practice score reported at **`3/40`**. P1–P5 deadline sprint completed locally with **33/33** passing tests, `npm run lint` and `npm run build` clean. **Ready for next `MODE=practice` run pending user approval.** Do NOT run `MODE=final` or push to GitHub without explicit user approval.
 
 ---
 
@@ -52,11 +52,11 @@ Browser ──GET──▶ Next.js App Router (127.0.0.1:3000)
 | Component | Status | Notes |
 | --- | --- | --- |
 | Next.js website (`src/`) | Intact & building | App Router, TypeScript, Tailwind CSS v4, npm. `npm run lint` & `npm run build` pass (0 errors/warnings). Placeholder API routes in `src/app/api/{find,inspect,open}/route.ts` remain `501` stubs (unchanged). |
-| Benchmark engine (`engine/`) | Practice-feedback hardened | Standalone `node:http` server on `127.0.0.1:8787` implementing `agent-search/1` (`/find`, `/inspect`, `/open`). Updated for 10-K/single-newline slicing, table units & `colspan`, chart SVG/canvas/JSON extraction, UGC review tagging, hidden-injection stripping, HTTP-200 login/JS gate warnings, spam vs empirical ranking, newest edition preference, multi-page diversity, and collision-resistant account cache isolation. |
+| Benchmark engine (`engine/`) | Deadline sprint P1–P5 complete | Standalone `node:http` server on `127.0.0.1:8787` (`agent-search/1`). Added in-flight fetch coalescing, strict UTF-8 byte-size enforcement (`64 KiB` / `64 KiB` / `256 KiB`), inline `<span>`/XBRL `<ix:*>` number preservation, extended `findNearestUnitCue`, legal citation ranking boost (`+14.0` primary court repos / `-6.0` secondary blogs, ignoring recency bias on case citations), and `effective until` / `resumes on` timeline detection. |
 | You.com integration | Verified live | `YDC_API_KEY` is saved in `.env.local` (gitignored). Verified `POST https://ydc-index.io/v1/search` (with `429`/`503` retry) and `POST https://ydc-index.io/v1/contents`. |
 | Strict freshness | Fixed & tested | `engine/search.mjs` strictly drops stale/undated items when `freshness.max_age_days` is set (returns `[]` if zero qualify). Benchmark `source.search_url` now fetches up to 4 top undated pages briefly to recover real page dates before filtering. |
 | Source quality & role ranking | Improved & tested | Separates official docs (`developers.*`, `docs.*`) from community forums (`community.*`, `forum.*`), boosts primary legal opinions (`courtlistener.com`, `govinfo.gov`, `justia.com`), expands role intent concisely, boosts Indian regulatory domains when relevant, and penalises blogs/Scribd/law-review copies. |
-| Unit & regression tests | 28/28 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) covering all 14 grader failure categories locally. |
+| Unit & regression tests | 33/33 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) + `engine/sprint.test.mjs` (5). |
 | First `MODE=practice` run | Completed (0/14) | 14 of 14 tasks played, `0 solved`. No local logs saved by `run-benchmark.sh`; private result URL/handle kept confidential. Do not re-run until user approves. |
 | Official runner (`run-benchmark.sh`) | Untouched | SHA-256 verified identical to official download. Kept untracked; do NOT modify/delete. |
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
@@ -100,6 +100,7 @@ Committed separately after baseline `76b8a3f` (keep `run-benchmark.sh` untracked
 - `engine/search.test.mjs` — 9 deterministic `node:test` tests for strict freshness & ranking
 - `engine/engine.test.mjs` — 9 regression tests for `#` links, HTML forms, pagination, freshness lookup, nested tables, `<aside>`, `outdated` precision, official vs forum/blog ranking, legal opinions, login modal false positives, failed login with stale cookie, and `source.search_url: null`
 - `engine/practice-regressions.test.mjs` — 10 synthetic/local regression tests covering `A1-07`/`A1-08`, `A7-06`, `A2-05`/`A2-08`, `A5-07`, `B3-1`, `B3-5`, `B4-1`, `B6-1`, `H-FV-01`, and `H-MH-02`
+- `engine/sprint.test.mjs` — 5 sprint tests verifying strict byte-size caps, in-flight fetch coalescing, inline `<span>`/XBRL numbers, legal citation ranking, and version timeline cues
 - `HANDOFF.md` — this continuity file
 - Untracked (kept outside commits): `run-benchmark.sh` (official downloaded runner)
 
@@ -116,7 +117,7 @@ npm run engine
 # or: node engine/server.mjs --port 8787
 
 # Run all engine unit & regression tests (needs loopback TCP for mock-site tests)
-node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs
+node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs
 
 # Run website lint & production build
 npm run lint
@@ -134,9 +135,9 @@ ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=check QUERY="Rese
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs` | PASS | 28/28 passed (125ms) — includes synthetic/local fixtures for all 14 grader failure categories |
+| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs` | PASS | 33/33 passed (151ms) — includes byte-limit measurements, in-flight coalescing, XBRL/inline tags, legal citations, and version timelines |
 | `npm run lint` | PASS | 0 errors, 0 warnings |
-| `npm run build` | PASS | Compiled in 252ms, TS finished in 730ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
+| `npm run build` | PASS | Compiled in 237ms, TS finished in 568ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
 | Live You.com spot checks (post-fix) | IMPROVED | `A2-05` (`Rafiyev v. Mukasey`) #1 = `courtlistener.com` opinion; `B9-2` (`security`) #1 = `developers.cloudflare.com/workers/reference/security-model/`; RBI MSME #1–#3 = `rbi.org.in` (`0.99`). Note: `finance` had `activepieces.com/blog` #1 above `developers.cloudflare.com/workers-ai/platform/pricing/` #2; `engineering` had `fast.io/resources` #1, `markaicode.com/benchmarks` #2, `developers.cloudflare.com/workers/platform/limits/` #3 |
 | First `MODE=practice` run (pre-fix) | 0 / 14 solved | Completed 14 of 14 tasks played; `run-benchmark.sh` does not write local logs |
 | Official `MODE=check` | PASS | `[search] provider=You.com raw=15 returned=10` → `Engine smoke check passed.` (re-verified at 14:00 IST pre-flight) |

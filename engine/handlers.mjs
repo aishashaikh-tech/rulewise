@@ -26,6 +26,7 @@ import {
 const PAGE_CACHE_TTL_MS = 90_000;
 const PAGE_CACHE_MAX = 40;
 const pageCache = new Map();
+const inFlightFetches = new Map();
 
 function cacheKeyFor(url, account) {
   let origin = "";
@@ -122,78 +123,93 @@ async function fetchAndParseDocument(rawUrl, account, { preferLargeTimeout = fal
   const cached = getCachedDoc(parsed.href, account);
   if (cached) return cached;
 
-  const isLargeLikely =
-    preferLargeTimeout ||
-    /\.(pdf|csv|xml|txt|json)$/i.test(parsed.pathname) ||
-    /sec\.gov|10-k|10-q|annual[-_ ]?report|edgar|Archives\/edgar/i.test(parsed.href);
-  const timeoutMs = isLargeLikely ? 45_000 : 18_000;
-  // Allow up to 12 MiB for large HTML/financial filings so financial tables aren't silently truncated
-  const maxBytes = isLargeLikely ? 12 * 1024 * 1024 : 6 * 1024 * 1024;
+  const flightKey = cacheKeyFor(parsed.href, account);
+  const existingFlight = inFlightFetches.get(flightKey);
+  if (existingFlight) return existingFlight;
 
-  let fetched = null;
-  let fetchError = null;
+  const promise = (async () => {
+    const isLargeLikely =
+      preferLargeTimeout ||
+      /\.(pdf|csv|xml|txt|json)$/i.test(parsed.pathname) ||
+      /sec\.gov|10-k|10-q|annual[-_ ]?report|edgar|Archives\/edgar/i.test(parsed.href);
+    const timeoutMs = isLargeLikely ? 45_000 : 18_000;
+    // Allow up to 12 MiB for large HTML/financial filings so financial tables aren't silently truncated
+    const maxBytes = isLargeLikely ? 12 * 1024 * 1024 : 6 * 1024 * 1024;
+
+    let fetched = null;
+    let fetchError = null;
+    try {
+      fetched = await fetchTargetPage(parsed.href, {
+        account,
+        timeoutMs,
+        maxBytes,
+      });
+    } catch (err) {
+      fetchError = err;
+    }
+
+    const canUseYouContents =
+      !account &&
+      !isBenchmarkSiteHost(parsed.hostname) &&
+      Boolean(getYouApiKey());
+
+    // Fallback to You.com Contents API for blocked/binary/failed public web pages
+    if (
+      canUseYouContents &&
+      (!fetched || fetched.isBinary || fetched.status === 403 || !fetched.body.trim())
+    ) {
+      const extracted = await tryYouComContents(parsed.href, 12_000);
+      if (extracted) {
+        const doc = parseDocument(extracted);
+        setCachedDoc(parsed.href, account, doc);
+        return doc;
+      }
+    }
+
+    if (!fetched) {
+      if (fetchError instanceof ContractError) throw fetchError;
+      throw new ContractError(
+        "internal",
+        redactSecrets(fetchError?.message || "Failed to retrieve target URL.", account),
+        502,
+      );
+    }
+
+    // If HTTP 404/410 with empty body, surface not_found cleanly
+    if ((fetched.status === 404 || fetched.status === 410) && !fetched.body.trim()) {
+      throw new ContractError("not_found", `Target URL returned HTTP ${fetched.status}.`, 404);
+    }
+
+    const doc = parseDocument(fetched);
+    if (fetched.status >= 400 && fetched.status !== 401 && fetched.status !== 403) {
+      doc.warnings = dedupeWarnings([
+        ...doc.warnings,
+        makeWarning(
+          fetched.status === 404 || fetched.status === 410 ? "not_found" : "other",
+          `Target URL returned HTTP ${fetched.status}.`,
+        ),
+      ]);
+    }
+
+    // Never cache authenticated responses, Set-Cookie responses, login gates, or HTTP errors
+    const cacheable =
+      !account &&
+      !fetched.hadSetCookie &&
+      !fetched.loginRequired &&
+      fetched.status >= 200 &&
+      fetched.status < 300;
+    setCachedDoc(parsed.href, account, doc, { cacheable });
+    return doc;
+  })();
+
+  inFlightFetches.set(flightKey, promise);
   try {
-    fetched = await fetchTargetPage(parsed.href, {
-      account,
-      timeoutMs,
-      maxBytes,
-    });
-  } catch (err) {
-    fetchError = err;
-  }
-
-  const canUseYouContents =
-    !account &&
-    !isBenchmarkSiteHost(parsed.hostname) &&
-    Boolean(getYouApiKey());
-
-  // Fallback to You.com Contents API for blocked/binary/failed public web pages
-  if (
-    canUseYouContents &&
-    (!fetched || fetched.isBinary || fetched.status === 403 || !fetched.body.trim())
-  ) {
-    const extracted = await tryYouComContents(parsed.href, 12_000);
-    if (extracted) {
-      const doc = parseDocument(extracted);
-      setCachedDoc(parsed.href, account, doc);
-      return doc;
+    return await promise;
+  } finally {
+    if (inFlightFetches.get(flightKey) === promise) {
+      inFlightFetches.delete(flightKey);
     }
   }
-
-  if (!fetched) {
-    if (fetchError instanceof ContractError) throw fetchError;
-    throw new ContractError(
-      "internal",
-      redactSecrets(fetchError?.message || "Failed to retrieve target URL.", account),
-      502,
-    );
-  }
-
-  // If HTTP 404/410 with empty body, surface not_found cleanly
-  if ((fetched.status === 404 || fetched.status === 410) && !fetched.body.trim()) {
-    throw new ContractError("not_found", `Target URL returned HTTP ${fetched.status}.`, 404);
-  }
-
-  const doc = parseDocument(fetched);
-  if (fetched.status >= 400 && fetched.status !== 401 && fetched.status !== 403) {
-    doc.warnings = dedupeWarnings([
-      ...doc.warnings,
-      makeWarning(
-        fetched.status === 404 || fetched.status === 410 ? "not_found" : "other",
-        `Target URL returned HTTP ${fetched.status}.`,
-      ),
-    ]);
-  }
-
-  // Never cache authenticated responses, Set-Cookie responses, login gates, or HTTP errors
-  const cacheable =
-    !account &&
-    !fetched.hadSetCookie &&
-    !fetched.loginRequired &&
-    fetched.status >= 200 &&
-    fetched.status < 300;
-  setCachedDoc(parsed.href, account, doc, { cacheable });
-  return doc;
 }
 
 function fitJsonSize(payload, maxBytes) {
