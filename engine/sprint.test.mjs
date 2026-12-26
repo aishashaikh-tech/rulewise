@@ -12,7 +12,7 @@ test("P1: response byte limits (64 KiB /find & /inspect, 256 KiB /open) are stri
   // 1. /inspect + /open on a page with 260 sections and a giant 320 KiB slice
   const manySections = Array.from(
     { length: 240 },
-    (_, i) => `<h2>Section ${i + 1}: Detailed Regulatory Provision ${"X".repeat(120)}</h2><p>Clause ${i + 1} content.</p>`,
+    (_, i) => `<h2>Section ${i + 1}: Detailed Regulatory Provision ${"X".repeat(120)}</h2><p>Clause ${i + 1}: Detailed regulatory compliance requirement and applicability text.</p>`,
   ).join("\n");
   const giantSlice = `<h2>Giant Annex</h2><table><tr><th>Key</th><th>Data</th></tr><tr><td>annex</td><td>${"A".repeat(280 * 1024)}</td></tr></table>`;
   const html = `<html><body>${giantSlice}\n${manySections}</body></html>`;

@@ -62,6 +62,7 @@ export function decodeHtmlEntities(input) {
 export function stripTags(html) {
   return decodeHtmlEntities(
     String(html || "")
+      .replace(/&nbsp(?![a-zA-Z0-9;])/gi, " ")
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|section|article|header|footer|dd|dt)>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "- ")
@@ -290,7 +291,48 @@ export function extractDateFromText(text) {
     }
   }
 
+  // DD.MM.YYYY or DD/MM/YYYY (common in RBI and Indian government circulars)
+  const dmyNum = s.match(/\b(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./]((?:19|20)\d{2})\b/);
+  if (dmyNum) {
+    const dd = dmyNum[1].padStart(2, "0");
+    const mm = dmyNum[2].padStart(2, "0");
+    const valid = normalizeDate(`${dmyNum[3]}-${mm}-${dd}`);
+    if (valid) return valid;
+  }
+
   return null;
+}
+
+/**
+ * Finds the most recent non-future YYYY-MM-DD date inside text (useful for circular tables).
+ */
+export function extractNewestDateFromText(text) {
+  if (!text) return null;
+  const s = String(text);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const candidates = [];
+
+  for (const m of s.matchAll(/\b(19\d{2}|20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g)) {
+    const d = normalizeDate(m[0]);
+    if (d) candidates.push(d);
+  }
+  for (const m of s.matchAll(/\b(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./]((?:19|20)\d{2})\b/g)) {
+    const d = normalizeDate(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`);
+    if (d) candidates.push(d);
+  }
+  for (const m of s.matchAll(
+    /\b([0-3]?\d)\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(19\d{2}|20\d{2})\b/gi,
+  )) {
+    const mm = MONTH_MAP[m[2].toLowerCase()];
+    if (mm) {
+      const d = normalizeDate(`${m[3]}-${mm}-${m[1].padStart(2, "0")}`);
+      if (d) candidates.push(d);
+    }
+  }
+  if (!candidates.length) return null;
+  const nonFuture = candidates.filter((d) => d <= todayIso).sort();
+  if (nonFuture.length) return nonFuture[nonFuture.length - 1];
+  return candidates.sort()[0];
 }
 
 function extractDocumentDate(html, lastModifiedHeader = null) {
@@ -389,15 +431,22 @@ function extractPageTitle(html, fallbackUrl = "") {
   return "Untitled page";
 }
 
-function detectOutdatedOrVersionDrift(fullText, docDate) {
+function detectOutdatedOrVersionDrift(primaryText, docDate) {
   const cues = [];
-  if (/\b(superseded\s+by|replaced\s+by|no\s+longer\s+in\s+effect|no\s+longer\s+valid|repealed|withdrawn|rescinded)\b/i.test(fullText)) {
+  if (
+    /\b(superseded\s+by|replaced\s+by|no\s+longer\s+in\s+effect|no\s+longer\s+valid)\b/i.test(
+      primaryText,
+    ) ||
+    /\b(?:this|the|above)?\s*(?:circular|notification|direction|guidance|notice|page|document|rule|regulation|order)\s+(?:has\s+been|is|was)\s+(?:repealed|withdrawn|rescinded|superseded)\b/i.test(
+      primaryText,
+    )
+  ) {
     cues.push("Page mentions superseded/repealed/withdrawn status.");
   }
-  if (/\b(archived\s+(?:page|version|notice|document)|historical\s+archive|outdated\s+version|deprecated)\b/i.test(fullText)) {
+  if (/\b(archived\s+(?:page|version|notice|document)|historical\s+archive|outdated\s+version|deprecated)\b/i.test(primaryText)) {
     cues.push("Page indicates an archived, deprecated, or outdated version.");
   }
-  if (!cues.length && /\b(suspended\s+until|transitional\s+rule|superseded\s+in\s+part)\b/i.test(fullText)) {
+  if (!cues.length && /\b(suspended\s+until|transitional\s+rule|superseded\s+in\s+part)\b/i.test(primaryText)) {
     cues.push("Page references a temporary suspension or transitional rule; check effective dates.");
   }
   if (!cues.length && docDate) {
@@ -468,7 +517,122 @@ function extractBalancedTables(html) {
   return results;
 }
 
-function tableHtmlToMarkdown(tableHtml) {
+/**
+ * Depth-aware balanced element extractor for <main>, <article>, or <div role="main">.
+ */
+function extractBalancedTagBlocks(html, tagName, openMatchRe) {
+  const blocks = [];
+  const tokenRe = new RegExp(`<\\/?${tagName}\\b[^>]*>`, "gi");
+  let depth = 0;
+  let captureStart = -1;
+  let m;
+  while ((m = tokenRe.exec(html)) !== null) {
+    const token = m[0];
+    const isClose = token.startsWith("</");
+    if (!isClose) {
+      if (depth === 0 && openMatchRe.test(token)) {
+        captureStart = m.index + token.length;
+        depth = 1;
+      } else if (depth > 0) {
+        depth += 1;
+      }
+    } else if (depth > 0) {
+      depth -= 1;
+      if (depth === 0 && captureStart !== -1) {
+        blocks.push(html.slice(captureStart, m.index));
+        captureStart = -1;
+      }
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Extracts primary content HTML (<main>, <article>, or role="main") and strips
+ * navigation/header/footer/UI-control boilerplate.
+ */
+function extractPrimaryContentHtml(html) {
+  const stripBoilerplateTags = (fragment) =>
+    String(fragment || "")
+      .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, " ")
+      .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ")
+      .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
+      .replace(/<button\b[^>]*>[\s\S]*?<\/button>/gi, " ")
+      .replace(/<select\b[^>]*>[\s\S]*?<\/select>/gi, " ")
+      .replace(/<a\b[^>]*>\s*Skip\s+to\s+(?:main\s+)?content\s*<\/a>/gi, " ");
+
+  const candidates = [
+    ...extractBalancedTagBlocks(html, "main", /^<main\b/i),
+    ...extractBalancedTagBlocks(html, "article", /^<article\b/i),
+    ...extractBalancedTagBlocks(html, "div", /\brole=["']main["']/i),
+  ];
+
+  let best = "";
+  let bestLen = 0;
+  for (const cand of candidates) {
+    const cleanedCand = stripBoilerplateTags(cand);
+    const len = stripTags(cleanedCand).length;
+    if (len > bestLen) {
+      bestLen = len;
+      best = cleanedCand;
+    }
+  }
+
+  if (bestLen >= 200) {
+    return best;
+  }
+
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
+  return stripBoilerplateTags(bodyMatch ? bodyMatch[1] : html);
+}
+
+/**
+ * Detects UI-only / navigation / calendar-filter slices that contain no real evidence.
+ */
+function isBoilerplateSection(heading, text) {
+  const h = String(heading || "").trim();
+  const t = String(text || "").trim();
+  if (!t || t.length < 20) return true;
+  if (/^all\s+months\b/i.test(t) || /\bjanuary\b[\s\S]{0,60}\bfebruary\b[\s\S]{0,160}\bdecember\b/i.test(t)) {
+    return true;
+  }
+  const strippedUi = t
+    .replace(/\b(skip\s+to\s+(?:main\s+)?content|not\s+pressed|follow\s+rbi|toggle\s+navigation|menu|close|search)\b/gi, "")
+    .replace(/[-•|\s\n]+/g, " ")
+    .trim();
+  if (strippedUi.length < 25) return true;
+  if (/^(?:19\d{2}|20\d{2})$/.test(h) && strippedUi.length < 140) return true;
+  return false;
+}
+
+function stripCellHtmlWithLinks(cellHtml, baseUrl = "") {
+  if (!baseUrl) return stripTags(cellHtml);
+  const withMdLinks = String(cellHtml || "").replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (full, attrs, inner) => {
+      const label = stripTags(inner).replace(/\s+/g, " ").trim();
+      if (!label) return " ";
+      const hrefRaw = attrs.match(/\bhref=["']([^"']+)["']/i)?.[1];
+      if (!hrefRaw) return label;
+      const href = decodeHtmlEntities(hrefRaw.trim());
+      if (!href || href.startsWith("#") || /^(javascript|mailto|tel):/i.test(href)) {
+        return label;
+      }
+      try {
+        const resolved = new URL(href, baseUrl);
+        if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+          return `[${label}](${resolved.href})`;
+        }
+      } catch {
+        // ignore invalid href
+      }
+      return label;
+    },
+  );
+  return stripTags(withMdLinks);
+}
+
+function tableHtmlToMarkdown(tableHtml, baseUrl = "") {
   const caption = stripTags(
     tableHtml.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i)?.[1] || "",
   );
@@ -485,7 +649,9 @@ function tableHtmlToMarkdown(tableHtml) {
         12,
         Math.max(1, Number(attrs.match(/\bcolspan=["']?(\d+)/i)?.[1] || 1)),
       );
-      const val = stripTags(cellMatch[3]).replace(/\s+/g, " ").replace(/\|/g, "\\|");
+      const val = stripCellHtmlWithLinks(cellMatch[3], baseUrl)
+        .replace(/\s+/g, " ")
+        .replace(/\|/g, "\\|");
       cells.push(val);
       for (let c = 1; c < colspan; c += 1) cells.push("");
     }
@@ -776,28 +942,26 @@ export function parseDocument({
   const chartScripts = extractInlineChartScripts(html);
   const usedScriptIdx = new Set();
 
-  // Strip scripts/styles/comments/noscript AND concealed hidden-text elements from visible output
-  let cleaned = stripHiddenElements(
-    html
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
-      .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " "),
+  // Scope to primary content (<main>, <article>, role="main") and strip header/footer/nav/UI controls
+  const cleaned = extractPrimaryContentHtml(
+    stripHiddenElements(
+      html
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+        .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+        .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " "),
+    ),
   );
-
-  // Extract body if present
-  const bodyMatch = cleaned.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
-  if (bodyMatch) cleaned = bodyMatch[1];
 
   const slices = [];
 
-  // 1. Extract tables (depth-aware for nested layout/data tables, preserving units)
+  // 1. Extract tables (depth-aware for nested layout/data tables, preserving units & links)
   let tableIdx = 1;
   const extractedTables = extractBalancedTables(cleaned);
   for (const tbl of extractedTables) {
     const rawTable = tbl.html;
-    const { caption, markdown } = tableHtmlToMarkdown(rawTable);
+    const { caption, markdown } = tableHtmlToMarkdown(rawTable, url);
     if (!markdown || markdown.length < 10) continue;
     const htmlBefore = cleaned.slice(0, tbl.index);
     const heading =
@@ -816,7 +980,7 @@ export function parseDocument({
       kind: "table",
       title: heading,
       content,
-      date: extractDateFromText(content) || docDate,
+      date: extractNewestDateFromText(content) || docDate,
       hasVersionTimeline: hasVersionTimelineCue(content),
     });
     tableIdx += 1;
@@ -976,6 +1140,7 @@ export function parseDocument({
     const text = stripTags(htmlBlock);
     if (!text || text.length < 15) return;
     if (text === "[Table extracted as separate slice]") return;
+    if (isBoilerplateSection(heading, text)) return;
     const isUgc =
       Boolean(meta.isUgc) ||
       /\b(review|comment|feedback|testimonial|ugc)\b/i.test(`${explicitId} ${heading}`);
@@ -1055,10 +1220,22 @@ export function parseDocument({
         kind: "section",
         title: fallbackParts.length > 1 ? `${title || "Main content"} (part ${idx + 1})` : title || "Main content",
         content: part,
-        date: extractDateFromText(part) || docDate,
+        date: extractNewestDateFromText(part) || docDate,
         hasVersionTimeline: hasVersionTimelineCue(part),
       });
     });
+  }
+
+  // Recover a reliable document date from extracted slices/tables if metadata lacked one
+  const effectiveDocDate =
+    docDate ||
+    slices.map((s) => s.date).find(Boolean) ||
+    extractNewestDateFromText(fullText.slice(0, 4000));
+
+  if (effectiveDocDate && !docDate) {
+    for (const s of slices) {
+      if (!s.date) s.date = effectiveDocDate;
+    }
   }
 
   if (detectSoftNotFound(status, title, fullText)) {
@@ -1070,13 +1247,13 @@ export function parseDocument({
   const injWarning = detectPromptInjection(fullText, { hiddenText, quotedText });
   if (injWarning) warnings.push(injWarning);
 
-  const outdatedWarning = detectOutdatedOrVersionDrift(fullText, docDate);
+  const outdatedWarning = detectOutdatedOrVersionDrift(fullText, effectiveDocDate);
   if (outdatedWarning) warnings.push(outdatedWarning);
 
   return {
     url,
     title,
-    date: docDate,
+    date: effectiveDocDate,
     slices: ensureUniqueSliceIds(slices),
     warnings: dedupeWarnings(warnings),
   };

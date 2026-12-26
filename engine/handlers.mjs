@@ -305,7 +305,7 @@ export async function handleInspect(body) {
 
   const queryTerms = tokenizeQuery(body.query);
   const wantsQuantitative =
-    /\b(revenue|income|inventory|inventories|assets|liabilities|cash|eps|margin|sales|profit|loss|debt|equity|cost|price|pricing|fee|charge|limit|cpu|memory|weeks?|percent|%|billion|million|thousand|\$|₹|table|chart|figure|number|total|amount)\b/i.test(
+    /\b(revenue|income|inventory|inventories|assets|liabilities|cash|eps|margin|sales|profit|loss|debt|equity|cost|price|pricing|fee|charge|limit|cpu|memory|weeks?|percent|%|billion|million|thousand|\$|₹|table|chart|figure|number|total|amount|circular|notification|index|list|schedule|msme|rbi|sebi|gst|mca|cbic)\b/i.test(
       body.query,
     );
   const wantsReviews = /\b(reviews?|comments?|ratings?|feedback|customers?\s+say)\b/i.test(
@@ -313,9 +313,14 @@ export async function handleInspect(body) {
   );
   const ranked = doc.slices.map((slice, index) => {
     let score = scoreTextMatch(slice.content, queryTerms, slice.title);
-    // Boost tables/charts when the query seeks quantitative figures (10-K, inventory, pricing, limits)
+    // Boost substantive tables/charts when the query seeks structured regulatory/financial evidence
     if (wantsQuantitative && (slice.kind === "table" || slice.kind === "chart")) {
-      score += score > 0 ? 3.5 : 0.75;
+      score += score > 0 ? 4.5 : 1.5;
+    }
+    if ((slice.tokens || 0) >= 60 && score > 0) {
+      score += 1.25;
+    } else if ((slice.tokens || 0) < 25) {
+      score -= 1.5;
     }
     // Slight preference for primary/non-UGC sections over user review/comment slices (fake recall defense)
     if (!wantsReviews && slice.isUserGenerated) {

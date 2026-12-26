@@ -146,6 +146,7 @@ export function DashboardShell() {
 
   const [openLoadingId, setOpenLoadingId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [stageWarning, setStageWarning] = useState<string | null>(null);
   const [openedSlice, setOpenedSlice] = useState<OpenedSlice | null>(null);
 
   const [briefs, setBriefs] = useState<ImpactBrief[]>([]);
@@ -234,6 +235,7 @@ export function DashboardShell() {
     if (!selectedUrl) return;
     setOpenLoadingId(slice.slice_id);
     setOpenError(null);
+    setStageWarning(null);
 
     try {
       const res = await fetch("/api/open", {
@@ -265,8 +267,31 @@ export function DashboardShell() {
     }
   }
 
+  function isLowQualityEvidence(slice: OpenedSlice): string | null {
+    const clean = slice.content
+      .replace(/\b(skip\s+to\s+(?:main\s+)?content|not\s+pressed|follow\s+rbi|all\s+months)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (clean.length < 60) {
+      return "This slice does not contain enough substantive regulatory evidence to stage for review. Open a table or detailed section slice instead.";
+    }
+    if (
+      /skip\s+to\s+(?:main\s+)?content|not\s+pressed/i.test(slice.content) &&
+      clean.length < 220
+    ) {
+      return "This slice appears to contain navigation or interface text rather than regulatory evidence. Select a table or substantive section slice instead.";
+    }
+    return null;
+  }
+
   function stageBrief() {
     if (!openedSlice) return;
+    const lowQualityReason = isLowQualityEvidence(openedSlice);
+    if (lowQualityReason) {
+      setStageWarning(lowQualityReason);
+      return;
+    }
+    setStageWarning(null);
     const id = `${openedSlice.url}#${openedSlice.slice_id}`;
     if (briefs.some((b) => b.id === id)) {
       setActiveSection("briefs");
@@ -921,6 +946,15 @@ export function DashboardShell() {
                           className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
                         >
                           {openError}
+                        </div>
+                      )}
+
+                      {stageWarning && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+                        >
+                          {stageWarning}
                         </div>
                       )}
 

@@ -3,9 +3,9 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T18:10+05:30
+- **Last updated:** 2026-12-26T18:35+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` preserved intact. Website E2E integration committed separately on top of `a3b9921`.
+- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` → `b5b2cf7` preserved intact. RBI evidence-quality fixes committed separately on top of `b5b2cf7`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
 - **Competition status:** Latest practice score reported at **`3/40`**. Both the standalone engine (`:8787`) and the Next.js website (`:3000` → `/api/find`, `/api/inspect`, `/api/open`) are now wired end-to-end and verified. **Do NOT run `MODE=practice`, `MODE=final`, or `git push` without explicit user approval.**
 
@@ -52,7 +52,7 @@ Browser ──GET/POST──▶ Next.js App Router (:3000)        │ server-sid
 | You.com integration | Verified live | `YDC_API_KEY` is saved in `.env.local` (gitignored). Verified `POST https://ydc-index.io/v1/search` (with `429`/`503` retry) and `POST https://ydc-index.io/v1/contents`. |
 | Strict freshness | Fixed & tested | `engine/search.mjs` strictly drops stale/undated items when `freshness.max_age_days` is set (returns `[]` if zero qualify). Benchmark `source.search_url` now fetches up to 4 top undated pages briefly to recover real page dates before filtering. |
 | Source quality & role ranking | Improved & tested | Separates official docs (`developers.*`, `docs.*`) from community forums (`community.*`, `forum.*`), boosts primary legal opinions (`courtlistener.com`, `govinfo.gov`, `justia.com`), expands role intent concisely, boosts Indian regulatory domains when relevant, and penalises blogs/Scribd/law-review copies. |
-| Unit & regression tests | 33/33 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) + `engine/sprint.test.mjs` (5). |
+| Unit & regression tests | 36/36 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) + `engine/sprint.test.mjs` (5) + `engine/rbi-evidence.test.mjs` (3). |
 | First `MODE=practice` run | Completed (0/14) | 14 of 14 tasks played, `0 solved`. No local logs saved by `run-benchmark.sh`; private result URL/handle kept confidential. Do not re-run until user approves. |
 | Official runner (`run-benchmark.sh`) | Untouched | SHA-256 verified identical to official download. Kept untracked; do NOT modify/delete. |
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
@@ -101,6 +101,7 @@ Committed separately after baseline `76b8a3f` (keep `run-benchmark.sh` untracked
 - `src/components/DashboardShell.tsx` — interactive SME profile, Find → Inspect → Open workflow, warnings, error/empty states, Impact Briefs review queue, and mobile stacked API Readiness cards
 - `src/app/page.tsx` — updated pipeline status badges (`Live (:8787)`)
 - `engine/sprint.test.mjs` — 5 sprint tests verifying strict byte-size caps, in-flight fetch coalescing, inline `<span>`/XBRL numbers, legal citation ranking, and version timeline cues
+- `engine/rbi-evidence.test.mjs` — 3 regression tests for `DD.MM.YYYY` dates, RBI `role="main"` scoping, circular table link preservation, nav/footer/year-filter stripping, and false-positive `OUTDATED` prevention
 - `HANDOFF.md` — this continuity file
 - Untracked (kept outside commits): `run-benchmark.sh` (official downloaded runner)
 
@@ -117,7 +118,7 @@ npm run engine
 # or: node engine/server.mjs --port 8787
 
 # Run all engine unit & regression tests (needs loopback TCP for mock-site tests)
-node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs
+node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs engine/rbi-evidence.test.mjs
 
 # Run website lint & production build
 npm run lint
@@ -135,7 +136,8 @@ ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=check QUERY="Rese
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs` | PASS | 33/33 passed (151ms) — includes byte-limit measurements, in-flight coalescing, XBRL/inline tags, legal citations, and version timelines |
+| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs engine/rbi-evidence.test.mjs` | PASS | 36/36 passed (182ms) — includes live-structured RBI circular table, `DD.MM.YYYY` date, and boilerplate-stripping tests |
+| Live RBI `BS_CircularIndexDisplay.aspx` `/inspect` + `/open` | PASS | Reduced 39 noisy slices (`Skip to main content`, `Follow RBI`, `2026`) to 2 clean slices; `#1` = `tbl-01-rbi-circulars-december-2026` (`1320` tokens, `date: 2026-12-22`, `warnings: []`, `6283` chars of Dec 2026 circular entries) |
 | `npm run lint` | PASS | 0 errors, 0 warnings |
 | `npm run build` | PASS | Compiled in 237ms, TS finished in 568ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
 | Live Next.js ↔ Engine E2E (`:3000` → `:8787`) | PASS | Verified HTTP 200 on `/` & `/dashboard`, live `/api/find` (10 results, `#1` `rbi.org.in` `0.99`), `/api/inspect` (39 slices), `/api/open` (615 chars), strict freshness empty/filtered case, HTTP 400 error handling, and 0 secret leaks in `.next/static` (note: Chrome remote debugging was unavailable in this session, so interactive click-through was verified via code + live HTTP E2E rather than headless Chrome) |
