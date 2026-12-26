@@ -1,17 +1,5 @@
-/**
- * Placeholder route handler for POST /api/open.
- *
- * Intentionally unimplemented until the exact FLAMSHIFT organiser
- * request/response schema is provided. All external API calls and
- * secrets must remain strictly server-side in this handler.
- */
-export async function POST() {
-  return Response.json(
-    {
-      error: "Not implemented",
-      message:
-        "POST /api/open is a placeholder awaiting the exact organiser specification.",
-    },
-    { status: 501 },
-  );
+import { forwardToEngine } from "@/lib/engine-proxy";
+
+export async function POST(request: Request) {
+  return forwardToEngine("/open", request);
 }

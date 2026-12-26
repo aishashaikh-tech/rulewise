@@ -178,11 +178,11 @@ export default function HomePage() {
                       MVP Pipeline Status
                     </p>
                     <h2 className="mt-0.5 text-sm font-semibold text-foreground">
-                      Initial scaffold ready
+                      End-to-end engine active
                     </h2>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-800">
-                    Specs pending
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-accent-soft px-2.5 py-0.5 font-mono text-[11px] font-medium text-accent">
+                    Live (:8787)
                   </span>
                 </div>
 
@@ -190,22 +190,22 @@ export default function HomePage() {
                   {[
                     {
                       label: "POST /api/find",
-                      detail: "Official update discovery",
-                      status: "501 Stub",
+                      detail: "You.com + official source discovery",
+                      status: "Live",
                     },
                     {
                       label: "POST /api/inspect",
-                      detail: "Evidence & metadata retrieval",
-                      status: "501 Stub",
+                      detail: "Sections, tables, charts & warnings",
+                      status: "Live",
                     },
                     {
                       label: "POST /api/open",
-                      detail: "Source document access",
-                      status: "501 Stub",
+                      detail: "Exact evidence slice retrieval",
+                      status: "Live",
                     },
                     {
                       label: "Impact Brief UI",
-                      detail: "Human review workspace shell",
+                      detail: "Human review workspace",
                       status: "Ready",
                     },
                   ].map((item) => (
@@ -235,9 +235,11 @@ export default function HomePage() {
                 </ul>
 
                 <p className="mt-4 text-xs leading-5 text-muted">
-                  Placeholder routes intentionally avoid inventing request or
-                  response schemas until the exact organiser specification is
-                  provided.
+                  Next.js API routes proxy server-side to the standalone{" "}
+                  <code className="font-mono text-[11px] text-foreground">
+                    agent-search/1
+                  </code>{" "}
+                  engine on port 8787 with zero client-side secrets.
                 </p>
               </div>
             </div>
@@ -328,13 +330,13 @@ export default function HomePage() {
           <div className="flex flex-col gap-6 rounded-2xl border border-border bg-white p-6 sm:p-8 lg:flex-row lg:items-center lg:justify-between">
             <div className="max-w-xl">
               <p className="font-mono text-xs font-medium uppercase tracking-wider text-accent">
-                Ready for integration
+                Live Engine Connected
               </p>
               <h2 className="mt-2 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-                Explore the dashboard shell while specs are finalised
+                Run Find → Inspect → Open in the workspace
               </h2>
               <p className="mt-2 text-sm leading-6 text-muted">
-                Placeholder route handlers exist at{" "}
+                Server-side route handlers at{" "}
                 <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-foreground">
                   /api/find
                 </code>
@@ -346,8 +348,8 @@ export default function HomePage() {
                 <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-foreground">
                   /api/open
                 </code>{" "}
-                and return HTTP 501 until exact organiser schemas are plugged
-                in.
+                connect to the standalone engine on port 8787 while keeping all
+                API keys strictly server-side.
               </p>
             </div>
             <Link
@@ -363,7 +365,7 @@ export default function HomePage() {
       <footer className="border-t border-border bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <p>RULEWISE · FLAMSHIFT Hackathon MVP</p>
-          <p>Privacy-first setup shell · No live regulatory logic enabled yet</p>
+          <p>Privacy-first regulatory intelligence · Server-side engine on :8787</p>
         </div>
       </footer>
     </div>

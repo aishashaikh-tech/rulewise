@@ -3,11 +3,11 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T17:55+05:30
+- **Last updated:** 2026-12-26T18:10+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` preserved intact. Deadline sprint (P1–P5) committed separately on top of `e23a09c`.
+- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` preserved intact. Website E2E integration committed separately on top of `a3b9921`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
-- **Competition status:** Latest practice score reported at **`3/40`**. P1–P5 deadline sprint completed locally with **33/33** passing tests, `npm run lint` and `npm run build` clean. **Ready for next `MODE=practice` run pending user approval.** Do NOT run `MODE=final` or push to GitHub without explicit user approval.
+- **Competition status:** Latest practice score reported at **`3/40`**. Both the standalone engine (`:8787`) and the Next.js website (`:3000` → `/api/find`, `/api/inspect`, `/api/open`) are now wired end-to-end and verified. **Do NOT run `MODE=practice`, `MODE=final`, or `git push` without explicit user approval.**
 
 ---
 
@@ -25,25 +25,21 @@
 
 ## 2. Current Architecture
 
-The Next.js web app and the standalone benchmark engine are **currently decoupled**:
+The Next.js web app (`:3000`) now proxies server-side to the standalone `agent-search/1` engine (`:8787`):
 
 ```text
 run-benchmark.sh  ──POST JSON (127.0.0.1:8787)──▶  engine/server.mjs (agent-search/1)
                                                       ├── /find    → engine/search.mjs
-                                                      │               ├─ source.search_url (benchmark test sites)
-                                                      │               ├─ You.com POST /v1/search (primary)
-                                                      │               └─ Wikipedia API fallback (if key absent/error)
                                                       ├── /inspect → engine/http-client.mjs + engine/parser.mjs
-                                                      └── /open    → cached doc slice (+ You.com /v1/contents
-                                                                     fallback for public non-benchmark URLs only)
-
-Browser ──GET──▶ Next.js App Router (127.0.0.1:3000)
-                   ├── /           (landing page)
-                   ├── /dashboard  (workspace shell — empty states only)
-                   └── /api/{find,inspect,open}/route.ts  [501 STUBS — NOT YET WIRED to engine/]
+                                                      └── /open    → cached doc slice (+ You.com /v1/contents)
+                                                        ▲
+Browser ──GET/POST──▶ Next.js App Router (:3000)        │ server-side proxy (src/lib/engine-proxy.ts)
+                        ├── /           (landing page)  │
+                        ├── /dashboard  (Find→Inspect→Open + Profile + Impact Briefs)
+                        └── /api/{find,inspect,open}/route.ts ──┘
 ```
 
-- The Next.js app **does not** yet call `http://127.0.0.1:8787`; wiring `/api/*` and the RULEWISE dashboard to `engine/` is intentionally deferred until after the benchmark engine is validated in practice.
+- All secrets (`YDC_API_KEY`) stay strictly inside `.env.local` and `engine/` (zero `NEXT_PUBLIC_*` secrets; verified 0 leaks in `.next/static`).
 
 ---
 
@@ -51,7 +47,7 @@ Browser ──GET──▶ Next.js App Router (127.0.0.1:3000)
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| Next.js website (`src/`) | Intact & building | App Router, TypeScript, Tailwind CSS v4, npm. `npm run lint` & `npm run build` pass (0 errors/warnings). Placeholder API routes in `src/app/api/{find,inspect,open}/route.ts` remain `501` stubs (unchanged). |
+| Next.js website (`src/`) | Live & E2E wired | App Router, TypeScript, Tailwind CSS v4, npm. `/api/find`, `/api/inspect`, `/api/open` proxy server-side via `src/lib/engine-proxy.ts` to `127.0.0.1:8787`. Dashboard supports Profile context, Find → Inspect → Open, warnings, empty/error states, and Impact Brief human review queue. Mobile API Readiness uses stacked cards. |
 | Benchmark engine (`engine/`) | Deadline sprint P1–P5 complete | Standalone `node:http` server on `127.0.0.1:8787` (`agent-search/1`). Added in-flight fetch coalescing, strict UTF-8 byte-size enforcement (`64 KiB` / `64 KiB` / `256 KiB`), inline `<span>`/XBRL `<ix:*>` number preservation, extended `findNearestUnitCue`, legal citation ranking boost (`+14.0` primary court repos / `-6.0` secondary blogs, ignoring recency bias on case citations), and `effective until` / `resumes on` timeline detection. |
 | You.com integration | Verified live | `YDC_API_KEY` is saved in `.env.local` (gitignored). Verified `POST https://ydc-index.io/v1/search` (with `429`/`503` retry) and `POST https://ydc-index.io/v1/contents`. |
 | Strict freshness | Fixed & tested | `engine/search.mjs` strictly drops stale/undated items when `freshness.max_age_days` is set (returns `[]` if zero qualify). Benchmark `source.search_url` now fetches up to 4 top undated pages briefly to recover real page dates before filtering. |
@@ -62,8 +58,8 @@ Browser ──GET──▶ Next.js App Router (127.0.0.1:3000)
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
 
 ### Running Processes (as of last update)
-- **Port `3000` (Next.js dev server):** **STOPPED** (background daemon `task-248` was canceled at `2026-12-26T11:42:52Z`). Start with `npm run dev` if needed.
-- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (ready for `run-benchmark.sh`).
+- **Port `3000` (Next.js dev server):** **STOPPED** (earlier daemon `task-434` canceled on turn end). Start with `npm run dev`.
+- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (earlier daemon `task-433` canceled on turn end). Start with `npm run engine` for website use, or leave free for `run-benchmark.sh`.
 
 ---
 
@@ -100,6 +96,10 @@ Committed separately after baseline `76b8a3f` (keep `run-benchmark.sh` untracked
 - `engine/search.test.mjs` — 9 deterministic `node:test` tests for strict freshness & ranking
 - `engine/engine.test.mjs` — 9 regression tests for `#` links, HTML forms, pagination, freshness lookup, nested tables, `<aside>`, `outdated` precision, official vs forum/blog ranking, legal opinions, login modal false positives, failed login with stale cookie, and `source.search_url: null`
 - `engine/practice-regressions.test.mjs` — 10 synthetic/local regression tests covering `A1-07`/`A1-08`, `A7-06`, `A2-05`/`A2-08`, `A5-07`, `B3-1`, `B3-5`, `B4-1`, `B6-1`, `H-FV-01`, and `H-MH-02`
+- `src/lib/engine-proxy.ts` — server-side proxy from Next.js `/api/*` to `http://127.0.0.1:8787` (`RULEWISE_ENGINE_URL` optional override)
+- `src/app/api/{find,inspect,open}/route.ts` — live POST handlers forwarding to `engine-proxy.ts`
+- `src/components/DashboardShell.tsx` — interactive SME profile, Find → Inspect → Open workflow, warnings, error/empty states, Impact Briefs review queue, and mobile stacked API Readiness cards
+- `src/app/page.tsx` — updated pipeline status badges (`Live (:8787)`)
 - `engine/sprint.test.mjs` — 5 sprint tests verifying strict byte-size caps, in-flight fetch coalescing, inline `<span>`/XBRL numbers, legal citation ranking, and version timeline cues
 - `HANDOFF.md` — this continuity file
 - Untracked (kept outside commits): `run-benchmark.sh` (official downloaded runner)
@@ -138,7 +138,7 @@ ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=check QUERY="Rese
 | `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs` | PASS | 33/33 passed (151ms) — includes byte-limit measurements, in-flight coalescing, XBRL/inline tags, legal citations, and version timelines |
 | `npm run lint` | PASS | 0 errors, 0 warnings |
 | `npm run build` | PASS | Compiled in 237ms, TS finished in 568ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
-| Live You.com spot checks (post-fix) | IMPROVED | `A2-05` (`Rafiyev v. Mukasey`) #1 = `courtlistener.com` opinion; `B9-2` (`security`) #1 = `developers.cloudflare.com/workers/reference/security-model/`; RBI MSME #1–#3 = `rbi.org.in` (`0.99`). Note: `finance` had `activepieces.com/blog` #1 above `developers.cloudflare.com/workers-ai/platform/pricing/` #2; `engineering` had `fast.io/resources` #1, `markaicode.com/benchmarks` #2, `developers.cloudflare.com/workers/platform/limits/` #3 |
+| Live Next.js ↔ Engine E2E (`:3000` → `:8787`) | PASS | Verified HTTP 200 on `/` & `/dashboard`, live `/api/find` (10 results, `#1` `rbi.org.in` `0.99`), `/api/inspect` (39 slices), `/api/open` (615 chars), strict freshness empty/filtered case, HTTP 400 error handling, and 0 secret leaks in `.next/static` (note: Chrome remote debugging was unavailable in this session, so interactive click-through was verified via code + live HTTP E2E rather than headless Chrome) |
 | First `MODE=practice` run (pre-fix) | 0 / 14 solved | Completed 14 of 14 tasks played; `run-benchmark.sh` does not write local logs |
 | Official `MODE=check` | PASS | `[search] provider=You.com raw=15 returned=10` → `Engine smoke check passed.` (re-verified at 14:00 IST pre-flight) |
 | Official `run-benchmark.sh` checksum | PASS | SHA-256 `5bf5f8fd7e2edb127a944a6e6db51afa4cf689e4e47990a61598f1708cea298c` matches `https://hack.produck.dev/flame/run-benchmark.sh` byte-for-byte |
