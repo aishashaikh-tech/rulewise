@@ -1,6 +1,7 @@
 import { getYouApiKey } from "./env.mjs";
 import { fetchTargetPage } from "./http-client.mjs";
 import {
+  detectOutdatedOrVersionDrift,
   parseDocument,
   scoreTextMatch,
   tokenizeQuery,
@@ -410,7 +411,13 @@ export async function handleOpen(body) {
     );
   }
 
-  const warnings = [...doc.warnings];
+  // Evaluate outdated warnings against the opened slice itself rather than inheriting
+  // false-positive outdated warnings from unrelated sections/dates on the parent page.
+  const sliceDate = normalizeDate(slice.date || doc.date);
+  const warnings = doc.warnings.filter((w) => w.code !== "outdated");
+  const sliceOutdated = detectOutdatedOrVersionDrift(slice.content, sliceDate);
+  if (sliceOutdated) warnings.push(sliceOutdated);
+
   const overheadReserve = 4096;
   const maxContentBytes = REPLY_LIMITS["/open"] - overheadReserve;
   const { text: content, truncated } = clampUtf8(slice.content, maxContentBytes);
@@ -427,7 +434,7 @@ export async function handleOpen(body) {
     slice_id: requestedId, // Exact echo required by contract
     kind: SLICE_KINDS.has(slice.kind) ? slice.kind : "section",
     content,
-    date: normalizeDate(slice.date || doc.date),
+    date: sliceDate,
     warnings: dedupeWarnings(warnings),
   };
 

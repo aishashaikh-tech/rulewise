@@ -291,8 +291,8 @@ export function extractDateFromText(text) {
     }
   }
 
-  // DD.MM.YYYY or DD/MM/YYYY (common in RBI and Indian government circulars)
-  const dmyNum = s.match(/\b(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./]((?:19|20)\d{2})\b/);
+  // DD.MM.YYYY, DD/MM/YYYY, or DD-MM-YYYY (common in RBI and Indian government circulars)
+  const dmyNum = s.match(/\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-]((?:19|20)\d{2})\b/);
   if (dmyNum) {
     const dd = dmyNum[1].padStart(2, "0");
     const mm = dmyNum[2].padStart(2, "0");
@@ -316,7 +316,7 @@ export function extractNewestDateFromText(text) {
     const d = normalizeDate(m[0]);
     if (d) candidates.push(d);
   }
-  for (const m of s.matchAll(/\b(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./]((?:19|20)\d{2})\b/g)) {
+  for (const m of s.matchAll(/\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-]((?:19|20)\d{2})\b/g)) {
     const d = normalizeDate(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`);
     if (d) candidates.push(d);
   }
@@ -326,6 +326,15 @@ export function extractNewestDateFromText(text) {
     const mm = MONTH_MAP[m[2].toLowerCase()];
     if (mm) {
       const d = normalizeDate(`${m[3]}-${mm}-${m[1].padStart(2, "0")}`);
+      if (d) candidates.push(d);
+    }
+  }
+  for (const m of s.matchAll(
+    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+([0-3]?\d),?\s+(19\d{2}|20\d{2})\b/gi,
+  )) {
+    const mm = MONTH_MAP[m[1].toLowerCase()];
+    if (mm) {
+      const d = normalizeDate(`${m[3]}-${mm}-${m[2].padStart(2, "0")}`);
       if (d) candidates.push(d);
     }
   }
@@ -431,7 +440,7 @@ function extractPageTitle(html, fallbackUrl = "") {
   return "Untitled page";
 }
 
-function detectOutdatedOrVersionDrift(primaryText, docDate) {
+export function detectOutdatedOrVersionDrift(primaryText, docDate) {
   const cues = [];
   if (
     /\b(superseded\s+by|replaced\s+by|no\s+longer\s+in\s+effect|no\s+longer\s+valid)\b/i.test(
