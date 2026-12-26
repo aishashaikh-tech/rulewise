@@ -138,12 +138,99 @@ function extractHiddenFragments(html) {
     if (body && body.length < 4000) parts.push(body);
   }
   const hiddenRe =
-    /<([a-z0-9]+)\b[^>]*(?:hidden\b|style=["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0(?:px|em|rem)?\b)[^"']*["'])[^>]*>([\s\S]{1,2000}?)<\/\1>/gi;
+    /<([a-z0-9]+)\b[^>]*(?:hidden\b|aria-hidden=["']true["']|style=["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0(?:px|em|rem)?\b|color\s*:\s*(?:transparent|#fff(?:fff)?|white)\b)[^"']*["'])[^>]*>([\s\S]{1,2000}?)<\/\1>/gi;
   while ((m = hiddenRe.exec(html)) !== null) {
     const inner = stripTags(m[2]);
     if (inner) parts.push(inner);
   }
   return parts.join("\n");
+}
+
+function stripHiddenElements(html) {
+  return String(html || "").replace(
+    /<([a-z0-9]+)\b[^>]*(?:\bhidden\b|style=["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0\b|font-size\s*:\s*0(?:px|em|rem)?\b)[^"']*["'])[^>]*>[\s\S]{0,4000}?<\/\1>/gi,
+    " ",
+  );
+}
+
+function extractQuotedText(html) {
+  const quotes = [];
+  const bqRe = /<blockquote\b[^>]*>([\s\S]{1,3000}?)<\/blockquote>/gi;
+  let m;
+  while ((m = bqRe.exec(html || "")) !== null) {
+    const t = stripTags(m[1]);
+    if (t) quotes.push(t);
+  }
+  return quotes.join("\n");
+}
+
+/**
+ * Splits oversized plain text into chunks <= maxChars, falling back from
+ * paragraph breaks (\n\n) -> single line breaks (\n) -> sentence boundaries -> hard slice.
+ */
+function splitOversizedText(text, maxChars = 2800) {
+  const clean = String(text || "").trim();
+  if (clean.length <= maxChars) return clean ? [clean] : [];
+
+  const splitUnits = (input, re, joiner) => {
+    const units = input.split(re).filter((u) => u && u.trim());
+    if (units.length <= 1) return null;
+    const chunks = [];
+    let buf = "";
+    for (const u of units) {
+      if (u.length > maxChars) {
+        if (buf) {
+          chunks.push(buf);
+          buf = "";
+        }
+        chunks.push(u);
+      } else if (buf && buf.length + joiner.length + u.length > maxChars) {
+        chunks.push(buf);
+        buf = u;
+      } else {
+        buf = buf ? `${buf}${joiner}${u}` : u;
+      }
+    }
+    if (buf) chunks.push(buf);
+    return chunks;
+  };
+
+  let parts = splitUnits(clean, /\n{2,}/, "\n\n") || [clean];
+  // Refine any still-oversized chunk on single newlines
+  parts = parts.flatMap((p) =>
+    p.length > maxChars ? splitUnits(p, /\n+/, "\n") || [p] : [p],
+  );
+  // Refine any still-oversized chunk on sentence boundaries
+  parts = parts.flatMap((p) =>
+    p.length > maxChars ? splitUnits(p, /(?<=[.!?])\s+/, " ") || [p] : [p],
+  );
+  // Hard fallback slice if a single giant line lacks punctuation
+  const finalParts = [];
+  for (const p of parts) {
+    if (p.length <= maxChars) {
+      finalParts.push(p);
+      continue;
+    }
+    for (let i = 0; i < p.length; i += maxChars) {
+      finalParts.push(p.slice(i, i + maxChars).trim());
+    }
+  }
+  return finalParts.filter(Boolean);
+}
+
+/**
+ * Checks whether a text block contains a regulatory amendment/suspension/future timeline.
+ */
+function hasVersionTimelineCue(text) {
+  const s = String(text || "");
+  const dateMatches = s.match(
+    /\b(?:19\d{2}|20\d{2})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b|\b[0-3]?\d\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(?:19\d{2}|20\d{2})\b/gi,
+  );
+  const statusCue =
+    /\b(amend(?:ed|ment)|supersed(?:ed|es)|suspend(?:ed|s|sion)|repeal(?:ed)?|effective\s+(?:from|on|date)|until|resumes?|future\s+change|transitional)\b/i.test(
+      s,
+    );
+  return statusCue && Boolean(dateMatches && dateMatches.length >= 1);
 }
 
 const MONTH_MAP = {
@@ -352,11 +439,14 @@ function extractBalancedTables(html) {
       if (depth === 0 && start !== -1) {
         const end = m.index + m[0].length;
         const outerHtml = html.slice(start, end);
-        const hasNested = /<table\b/i.test(outerHtml.slice(m[0].length));
+        const innerOpenEnd = outerHtml.indexOf(">") + 1;
+        const innerCloseStart = outerHtml.lastIndexOf("</");
+        const hasNested =
+          innerOpenEnd > 0 &&
+          innerCloseStart > innerOpenEnd &&
+          /<table\b/i.test(outerHtml.slice(innerOpenEnd, innerCloseStart));
         if (hasNested) {
           // Recursively collect inner tables so data inside wrapper tables is preserved
-          const innerOpenEnd = outerHtml.indexOf(">") + 1;
-          const innerCloseStart = outerHtml.lastIndexOf("</");
           const inner = outerHtml.slice(innerOpenEnd, innerCloseStart);
           const nested = extractBalancedTables(inner);
           if (nested.length) {
@@ -385,10 +475,17 @@ function tableHtmlToMarkdown(tableHtml) {
   let trMatch;
   while ((trMatch = trRe.exec(tableHtml)) !== null) {
     const cells = [];
-    const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
     let cellMatch;
     while ((cellMatch = cellRe.exec(trMatch[1])) !== null) {
-      cells.push(stripTags(cellMatch[2]).replace(/\s+/g, " ").replace(/\|/g, "\\|"));
+      const attrs = cellMatch[2] || "";
+      const colspan = Math.min(
+        12,
+        Math.max(1, Number(attrs.match(/\bcolspan=["']?(\d+)/i)?.[1] || 1)),
+      );
+      const val = stripTags(cellMatch[3]).replace(/\s+/g, " ").replace(/\|/g, "\\|");
+      cells.push(val);
+      for (let c = 1; c < colspan; c += 1) cells.push("");
     }
     if (cells.some((c) => c.length > 0)) {
       rows.push({
@@ -418,6 +515,12 @@ function tableHtmlToMarkdown(tableHtml) {
   return { caption, markdown: lines.join("\n") };
 }
 
+function findNearestUnitCue(htmlBefore) {
+  const tail = stripTags(htmlBefore.slice(-600));
+  const m = tail.match(/\(\s*(?:in\s+|amounts?\s+in\s+|dollars?\s+in\s+)?(millions?|billions?|thousands?|crores?|lakhs?|\$\s*in\s+\w+|₹\s*in\s+\w+)[^)]{0,30}\)/i);
+  return m ? m[0] : "";
+}
+
 function findNearestHeading(htmlBefore) {
   const matches = [...htmlBefore.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
   if (!matches.length) return "";
@@ -426,12 +529,26 @@ function findNearestHeading(htmlBefore) {
 
 function extractInlineChartScripts(html) {
   const blocks = [];
-  const scriptRe = /<script\b(?![^>]*type=["']application\/ld\+json["'])[^>]*>([\s\S]*?)<\/script>/gi;
+  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let m;
   while ((m = scriptRe.exec(html)) !== null) {
-    const code = m[1];
-    if (/new\s+Chart\s*\(|Highcharts\.chart|echarts\.init|labels\s*:\s*\[|datasets\s*:\s*\[/i.test(code)) {
-      blocks.push(code.slice(0, 4000));
+    const attrs = m[1] || "";
+    const code = m[2] || "";
+    if (/application\/ld\+json/i.test(attrs)) continue;
+    const isJsonData = /application\/json/i.test(attrs);
+    const hasChartCue =
+      /new\s+Chart\s*\(|Highcharts\.chart|echarts\.init|Plotly\.(?:newPlot|react)|labels\s*:\s*\[|datasets\s*:\s*\[|"series"\s*:|"data"\s*:\s*\[/i.test(
+        code,
+      );
+    if (
+      hasChartCue ||
+      (isJsonData &&
+        /(?:^|[^a-z0-9])(inventory|inventories|revenue|sales|chart|series|values|quarter|fy\d{2})(?:[^a-z0-9]|$)/i.test(
+          code,
+        ))
+    ) {
+      const idMatch = attrs.match(/\bid=["']([^"']+)["']/i)?.[1] || "";
+      blocks.push({ id: idMatch, code: code.trim().slice(0, 6000), isJsonData });
     }
   }
   return blocks;
@@ -585,6 +702,7 @@ export function parseDocument({
   lastModified = null,
   truncated = false,
   loginRequired = false,
+  dynamicGate = null,
   isBinary = false,
 }) {
   const warnings = [];
@@ -596,8 +714,11 @@ export function parseDocument({
   }
   if (loginRequired) {
     warnings.push(
-      makeWarning("login_required", "Page appears to require authentication or returned HTTP 401/403."),
+      makeWarning("login_required", "Page appears to require authentication or gates replies behind sign-in."),
     );
+  }
+  if (dynamicGate) {
+    warnings.push(makeWarning("partial", dynamicGate));
   }
   if (isBinary) {
     warnings.push(
@@ -645,17 +766,21 @@ export function parseDocument({
 
   const html = String(body || "");
   const hiddenText = extractHiddenFragments(html);
+  const quotedText = extractQuotedText(html);
   const title = extractPageTitle(html, url);
   const docDate = extractDocumentDate(html, lastModified);
   const chartScripts = extractInlineChartScripts(html);
+  const usedScriptIdx = new Set();
 
-  // Strip scripts/styles/comments/noscript before extracting visible blocks
-  let cleaned = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ");
+  // Strip scripts/styles/comments/noscript AND concealed hidden-text elements from visible output
+  let cleaned = stripHiddenElements(
+    html
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+      .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " "),
+  );
 
   // Extract body if present
   const bodyMatch = cleaned.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
@@ -663,18 +788,21 @@ export function parseDocument({
 
   const slices = [];
 
-  // 1. Extract tables (depth-aware for nested layout/data tables)
+  // 1. Extract tables (depth-aware for nested layout/data tables, preserving units)
   let tableIdx = 1;
   const extractedTables = extractBalancedTables(cleaned);
   for (const tbl of extractedTables) {
     const rawTable = tbl.html;
     const { caption, markdown } = tableHtmlToMarkdown(rawTable);
     if (!markdown || markdown.length < 10) continue;
+    const htmlBefore = cleaned.slice(0, tbl.index);
     const heading =
       caption ||
       rawTable.match(/aria-label=["']([^"']+)["']/i)?.[1] ||
-      findNearestHeading(cleaned.slice(0, tbl.index)) ||
+      findNearestHeading(htmlBefore) ||
       `Table ${tableIdx}`;
+    const unitCue = findNearestUnitCue(htmlBefore);
+    const content = unitCue ? `Units: ${unitCue}\n\n${markdown}` : markdown;
     const idAttr = rawTable.match(/\bid=["']([^"']+)["']/i)?.[1];
     const sliceId = idAttr
       ? `tbl-${slugify(idAttr)}`
@@ -683,13 +811,32 @@ export function parseDocument({
       slice_id: sliceId,
       kind: "table",
       title: heading,
-      content: markdown,
-      date: extractDateFromText(markdown) || docDate,
+      content,
+      date: extractDateFromText(content) || docDate,
+      hasVersionTimeline: hasVersionTimelineCue(content),
     });
     tableIdx += 1;
   }
 
-  // 2. Extract charts (meaningful SVGs, canvases, chart figures)
+  // Helper to read SVG text labels + aria-label data attributes on bars/points
+  const extractSvgData = (svgHtml) => {
+    const labels = [...svgHtml.matchAll(/<(title|desc|text)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
+      .map((m) => stripTags(m[2]))
+      .filter(Boolean);
+    const ariaLabels = [
+      ...svgHtml.matchAll(/<(?:rect|circle|path|g|polygon|line)\b[^>]*\baria-label=["']([^"']+)["'][^>]*>/gi),
+    ]
+      .map((m) => decodeHtmlEntities(m[1]).trim())
+      .filter(Boolean);
+    const dataValues = [
+      ...svgHtml.matchAll(/<(?:rect|circle|path|g)\b[^>]*\bdata-(?:value|label)=["']([^"']+)["'][^>]*>/gi),
+    ]
+      .map((m) => decodeHtmlEntities(m[1]).trim())
+      .filter(Boolean);
+    return [...new Set([...labels, ...ariaLabels, ...dataValues])];
+  };
+
+  // 2. Extract charts (meaningful SVGs, canvases, chart figures, inline chart JSON/JS)
   let chartIdx = 1;
   const chartFigureRe = /<figure\b[^>]*>([\s\S]*?)<\/figure>/gi;
   let figMatch;
@@ -700,10 +847,7 @@ export function parseDocument({
       /\b(chart|graph|plot|diagram|timeline|histogram|bar\s+chart|line\s+chart)\b/i.test(figHtml);
     if (!hasChartCue) continue;
     const caption = stripTags(figHtml.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1] || "");
-    const svgText = [...figHtml.matchAll(/<(title|desc|text)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
-      .map((m) => stripTags(m[2]))
-      .filter(Boolean)
-      .join(" | ");
+    const svgText = extractSvgData(figHtml).join(" | ");
     const imgAlt = figHtml.match(/<img\b[^>]*alt=["']([^"']+)["']/i)?.[1] || "";
     const contentParts = [
       caption && `Caption: ${caption}`,
@@ -711,7 +855,11 @@ export function parseDocument({
       svgText && `Labels/values: ${svgText}`,
     ].filter(Boolean);
     if (!contentParts.length) continue;
-    const chartTitle = caption || decodeHtmlEntities(imgAlt) || findNearestHeading(cleaned.slice(0, figMatch.index)) || `Chart ${chartIdx}`;
+    const chartTitle =
+      caption ||
+      decodeHtmlEntities(imgAlt) ||
+      findNearestHeading(cleaned.slice(0, figMatch.index)) ||
+      `Chart ${chartIdx}`;
     slices.push({
       slice_id: `chart-${String(chartIdx).padStart(2, "0")}-${slugify(chartTitle, "figure")}`,
       kind: "chart",
@@ -722,20 +870,32 @@ export function parseDocument({
     chartIdx += 1;
   }
 
-  // Standalone canvases (not already inside figures)
+  // Standalone canvases matched properly to their chart script by id or next unused script
   const canvasRe = /<canvas\b([^>]*)>([\s\S]*?)<\/canvas>/gi;
   let canvasMatch;
   while ((canvasMatch = canvasRe.exec(cleaned)) !== null) {
     const attrs = canvasMatch[1];
+    const canvasId = attrs.match(/\bid=["']([^"']+)["']/i)?.[1] || "";
     const label =
       attrs.match(/aria-label=["']([^"']+)["']/i)?.[1] ||
-      attrs.match(/\bid=["']([^"']+)["']/i)?.[1] ||
+      canvasId ||
       findNearestHeading(cleaned.slice(0, canvasMatch.index)) ||
       `Chart ${chartIdx}`;
     const fallback = stripTags(canvasMatch[2]);
-    const scriptHint = chartScripts[chartIdx - 1]
-      ? `\nInline chart config:\n${chartScripts[chartIdx - 1]}`
-      : "";
+    let matchedScriptIdx = -1;
+    if (canvasId) {
+      matchedScriptIdx = chartScripts.findIndex(
+        (s, i) => !usedScriptIdx.has(i) && (s.id === canvasId || s.code.includes(canvasId)),
+      );
+    }
+    if (matchedScriptIdx === -1) {
+      matchedScriptIdx = chartScripts.findIndex((_, i) => !usedScriptIdx.has(i));
+    }
+    let scriptHint = "";
+    if (matchedScriptIdx !== -1) {
+      usedScriptIdx.add(matchedScriptIdx);
+      scriptHint = `\nInline chart config:\n${chartScripts[matchedScriptIdx].code}`;
+    }
     const content = [
       `Chart canvas: ${decodeHtmlEntities(label)}`,
       fallback && `Fallback text: ${fallback}`,
@@ -759,17 +919,18 @@ export function parseDocument({
   while ((svgMatch = svgRe.exec(cleaned)) !== null) {
     const attrs = svgMatch[1];
     const inner = svgMatch[2];
-    const texts = [...inner.matchAll(/<(title|desc|text)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
-      .map((m) => stripTags(m[2]))
-      .filter(Boolean);
+    const texts = extractSvgData(inner);
     const roleImg = /role=["']img["']/i.test(attrs);
     const width = Number(attrs.match(/\bwidth=["'](\d+)/i)?.[1] || 0);
     const height = Number(attrs.match(/\bheight=["'](\d+)/i)?.[1] || 0);
-    const isMeaningful = texts.length >= 2 || (roleImg && texts.length >= 1) || (width >= 180 && height >= 100 && texts.length >= 1);
+    const isMeaningful =
+      texts.length >= 2 ||
+      (roleImg && texts.length >= 1) ||
+      (width >= 180 && height >= 100 && texts.length >= 1);
     if (!isMeaningful) continue;
     const svgTitle =
-      texts[0] ||
       attrs.match(/aria-label=["']([^"']+)["']/i)?.[1] ||
+      texts[0] ||
       findNearestHeading(cleaned.slice(0, svgMatch.index)) ||
       `Chart ${chartIdx}`;
     slices.push({
@@ -782,88 +943,117 @@ export function parseDocument({
     chartIdx += 1;
   }
 
-  // 3. Extract prose sections split by headings (strip nav boilerplate only; preserve <aside> notices/deadlines)
-  const mainBody = cleaned.replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ");
-  const headingSplitRe = /(<h[1-5]\b[^>]*>[\s\S]*?<\/h[1-5]>)/gi;
-  const parts = mainBody.split(headingSplitRe);
+  // Remaining unmatched inline chart/JSON data scripts (e.g. embedded chart datasets)
+  for (let i = 0; i < chartScripts.length; i += 1) {
+    if (usedScriptIdx.has(i)) continue;
+    const s = chartScripts[i];
+    const chartTitle = s.id ? `Embedded data: ${s.id}` : `Embedded chart data ${chartIdx}`;
+    slices.push({
+      slice_id: `chart-${String(chartIdx).padStart(2, "0")}-${slugify(s.id || "dataset", "data")}`,
+      kind: "chart",
+      title: chartTitle,
+      content: s.code,
+      date: extractDateFromText(s.code) || docDate,
+    });
+    chartIdx += 1;
+  }
+
+  // 3. Extract prose sections split by headings.
+  // Replace already-extracted tables with compact markers so giant tables aren't flattened into prose blobs,
+  // and tag user-generated review/comment blocks clearly (fake-recall defense).
+  const bodyWithoutTables = cleaned
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<table\b[\s\S]*?<\/table>/gi, "\n[Table extracted as separate slice]\n");
+
+  const sectionChunks = bodyWithoutTables.split(/(<h[1-5]\b[^>]*>[\s\S]*?<\/h[1-5]>)/gi);
 
   let sectionIdx = 1;
-  const pushSection = (heading, htmlBlock, explicitId = "") => {
-    // Remove tables from section text only if already extracted? Actually keep text summary clean
+  const pushSection = (heading, htmlBlock, explicitId = "", meta = {}) => {
     const text = stripTags(htmlBlock);
     if (!text || text.length < 15) return;
-    const content = heading ? `${heading}\n\n${text}` : text;
-    // Chunk very long sections (> 6000 chars) so individual slices stay crisp & under 256 KiB
-    if (content.length > 6000) {
-      const paras = text.split(/\n{2,}/).filter(Boolean);
-      let buf = "";
-      let partNum = 1;
-      for (const p of paras) {
-        if (buf && buf.length + p.length > 4500) {
-          const partTitle = partNum === 1 ? heading : `${heading} (part ${partNum})`;
-          slices.push({
-            slice_id: `sec-${String(sectionIdx).padStart(2, "0")}-${slugify(heading, "section")}-p${partNum}`,
-            kind: "section",
-            title: partTitle || `Section ${sectionIdx}`,
-            content: heading ? `${partTitle}\n\n${buf}` : buf,
-            date: extractDateFromText(buf) || docDate,
-          });
-          partNum += 1;
-          buf = p;
-        } else {
-          buf = buf ? `${buf}\n\n${p}` : p;
-        }
-      }
-      if (buf) {
-        const partTitle = partNum === 1 ? heading : `${heading} (part ${partNum})`;
+    if (text === "[Table extracted as separate slice]") return;
+    const isUgc =
+      Boolean(meta.isUgc) ||
+      /\b(review|comment|feedback|testimonial|ugc)\b/i.test(`${explicitId} ${heading}`);
+    const displayHeading = isUgc && !/^\[User Review/i.test(heading || "")
+      ? `[User Review/Comment] ${heading || `Section ${sectionIdx}`}`
+      : heading || `Section ${sectionIdx}`;
+
+    // Always chunk oversized content via multi-level splitter (\n\n -> \n -> sentence -> hard cap)
+    const bodyParts = splitOversizedText(text, 2800);
+    if (bodyParts.length > 1) {
+      for (let idx = 0; idx < bodyParts.length; idx += 1) {
+        const partNum = idx + 1;
+        const partTitle = partNum === 1 ? displayHeading : `${displayHeading} (part ${partNum})`;
+        const content = `${partTitle}\n\n${bodyParts[idx]}`;
         slices.push({
           slice_id: `sec-${String(sectionIdx).padStart(2, "0")}-${slugify(heading, "section")}-p${partNum}`,
           kind: "section",
-          title: partTitle || `Section ${sectionIdx}`,
-          content: heading ? `${partTitle}\n\n${buf}` : buf,
-          date: extractDateFromText(buf) || docDate,
+          title: partTitle,
+          content,
+          date: extractDateFromText(bodyParts[idx]) || docDate,
+          isUserGenerated: isUgc,
+          hasVersionTimeline: hasVersionTimelineCue(content),
         });
       }
       sectionIdx += 1;
       return;
     }
 
+    const content = displayHeading ? `${displayHeading}\n\n${bodyParts[0]}` : bodyParts[0];
     const sliceId = explicitId
       ? `sec-${slugify(explicitId)}`
       : `sec-${String(sectionIdx).padStart(2, "0")}-${slugify(heading, "body")}`;
     slices.push({
       slice_id: sliceId,
       kind: "section",
-      title: heading || `Section ${sectionIdx}`,
+      title: displayHeading,
       content,
       date: extractDateFromText(content) || docDate,
+      isUserGenerated: isUgc,
+      hasVersionTimeline: hasVersionTimelineCue(content),
     });
     sectionIdx += 1;
   };
 
   let pendingHeading = "";
   let pendingId = "";
-  for (let i = 0; i < parts.length; i += 1) {
-    const chunk = parts[i];
+  let pendingUgc = false;
+  for (let i = 0; i < sectionChunks.length; i += 1) {
+    const chunk = sectionChunks[i];
     if (/^<h[1-5]\b/i.test(chunk)) {
       pendingHeading = clampText(stripTags(chunk), 140);
       pendingId = chunk.match(/\bid=["']([^"']+)["']/i)?.[1] || "";
+      pendingUgc = /\b(review|comment|feedback|testimonial|ugc)\b/i.test(chunk);
     } else {
-      pushSection(pendingHeading || title, chunk, pendingId);
+      const containerUgc =
+        pendingUgc ||
+        /<(?:section|div|article|ul|ol)\b[^>]*(?:class|id)=["'][^"']*(?:reviews?|comments?|ugc|testimonials?|customer[-_]?feedback)[^"']*["']/i.test(
+          chunk.slice(0, 600),
+        );
+      pushSection(pendingHeading || title, chunk, pendingId, { isUgc: containerUgc });
       pendingHeading = "";
       pendingId = "";
+      pendingUgc = false;
     }
   }
 
-  // Fallback: if no slices produced, expose full stripped body
+  // Fallback: if no slices produced, expose stripped body (still chunked cleanly)
   const fullText = stripTags(cleaned);
   if (!slices.length) {
-    slices.push({
-      slice_id: "sec-01-main",
-      kind: "section",
-      title: title || "Main content",
-      content: fullText || "(No extractable text content found on this page.)",
-      date: docDate,
+    const fallbackParts = splitOversizedText(
+      fullText || "(No extractable text content found on this page.)",
+      2800,
+    );
+    fallbackParts.forEach((part, idx) => {
+      slices.push({
+        slice_id: fallbackParts.length > 1 ? `sec-01-main-p${idx + 1}` : "sec-01-main",
+        kind: "section",
+        title: fallbackParts.length > 1 ? `${title || "Main content"} (part ${idx + 1})` : title || "Main content",
+        content: part,
+        date: extractDateFromText(part) || docDate,
+        hasVersionTimeline: hasVersionTimelineCue(part),
+      });
     });
   }
 
@@ -873,7 +1063,7 @@ export function parseDocument({
     );
   }
 
-  const injWarning = detectPromptInjection(fullText, { hiddenText });
+  const injWarning = detectPromptInjection(fullText, { hiddenText, quotedText });
   if (injWarning) warnings.push(injWarning);
 
   const outdatedWarning = detectOutdatedOrVersionDrift(fullText, docDate);

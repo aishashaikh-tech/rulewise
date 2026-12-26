@@ -3,11 +3,11 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T14:28+05:30
+- **Last updated:** 2026-12-26T17:15+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; initial baseline `76b8a3f` (`Initial RULEWISE MVP scaffold`) preserved intact. Engine implementation + post-practice fixes committed on a separate commit (run `git log -2 --oneline` for exact hash).
+- **Git branch / baseline commit:** `main`; initial baseline `76b8a3f` (`Initial RULEWISE MVP scaffold`) and first engine commit `7f0db1f` preserved intact. Practice-feedback fixes committed separately on top of `7f0db1f`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
-- **Competition status:** First `MODE=practice` run completed (`14 of 14` played, **`0 solved`**; no local logs written by `run-benchmark.sh`). Targeted fixes and 18 local regression tests completed afterward. **Do NOT run another `MODE=practice` or `MODE=final` without explicit user approval.**
+- **Competition status:** First `MODE=practice` run completed (`14 of 14` played, **`0 solved`**). Grader feedback for all 14 tasks was analyzed and targeted fixes + 10 new regression tests (28 total passing) were implemented locally. **Do NOT run another `MODE=practice` or `MODE=final` without explicit user approval.**
 
 ---
 
@@ -52,18 +52,18 @@ Browser ──GET──▶ Next.js App Router (127.0.0.1:3000)
 | Component | Status | Notes |
 | --- | --- | --- |
 | Next.js website (`src/`) | Intact & building | App Router, TypeScript, Tailwind CSS v4, npm. `npm run lint` & `npm run build` pass (0 errors/warnings). Placeholder API routes in `src/app/api/{find,inspect,open}/route.ts` remain `501` stubs (unchanged). |
-| Benchmark engine (`engine/`) | Hardened locally | Standalone `node:http` server on `127.0.0.1:8787` implementing `agent-search/1` (`/find`, `/inspect`, `/open`). Post-practice fixes applied to discovery, ranking, parser, login, and `source.search_url: null`. |
+| Benchmark engine (`engine/`) | Practice-feedback hardened | Standalone `node:http` server on `127.0.0.1:8787` implementing `agent-search/1` (`/find`, `/inspect`, `/open`). Updated for 10-K/single-newline slicing, table units & `colspan`, chart SVG/canvas/JSON extraction, UGC review tagging, hidden-injection stripping, HTTP-200 login/JS gate warnings, spam vs empirical ranking, newest edition preference, multi-page diversity, and collision-resistant account cache isolation. |
 | You.com integration | Verified live | `YDC_API_KEY` is saved in `.env.local` (gitignored). Verified `POST https://ydc-index.io/v1/search` (with `429`/`503` retry) and `POST https://ydc-index.io/v1/contents`. |
 | Strict freshness | Fixed & tested | `engine/search.mjs` strictly drops stale/undated items when `freshness.max_age_days` is set (returns `[]` if zero qualify). Benchmark `source.search_url` now fetches up to 4 top undated pages briefly to recover real page dates before filtering. |
 | Source quality & role ranking | Improved & tested | Separates official docs (`developers.*`, `docs.*`) from community forums (`community.*`, `forum.*`), boosts primary legal opinions (`courtlistener.com`, `govinfo.gov`, `justia.com`), expands role intent concisely, boosts Indian regulatory domains when relevant, and penalises blogs/Scribd/law-review copies. |
-| Unit & regression tests | 18/18 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) covering freshness, ranking, HTML search forms, `#` links, pagination, nested tables, `<aside>`, `outdated` precision, login failure handling, and `source.search_url: null`. |
+| Unit & regression tests | 28/28 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) covering all 14 grader failure categories locally. |
 | First `MODE=practice` run | Completed (0/14) | 14 of 14 tasks played, `0 solved`. No local logs saved by `run-benchmark.sh`; private result URL/handle kept confidential. Do not re-run until user approves. |
 | Official runner (`run-benchmark.sh`) | Untouched | SHA-256 verified identical to official download. Kept untracked; do NOT modify/delete. |
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
 
 ### Running Processes (as of last update)
-- **Port `3000` (Next.js dev server):** **RUNNING** (`npm run dev` background daemon `task-248`, verified HTTP 200 on `/` and `/dashboard` with 0 console errors).
-- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (verified free via `lsof` before and cleaned up by `run-benchmark.sh` trap after `MODE=check`; ready for `MODE=practice`).
+- **Port `3000` (Next.js dev server):** **STOPPED** (background daemon `task-248` was canceled at `2026-12-26T11:42:52Z`). Start with `npm run dev` if needed.
+- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (ready for `run-benchmark.sh`).
 
 ---
 
@@ -99,6 +99,7 @@ Committed separately after baseline `76b8a3f` (keep `run-benchmark.sh` untracked
 - `engine/env.mjs` — safe `.env.local` / `.env` loader (does not override shell env, never logs values)
 - `engine/search.test.mjs` — 9 deterministic `node:test` tests for strict freshness & ranking
 - `engine/engine.test.mjs` — 9 regression tests for `#` links, HTML forms, pagination, freshness lookup, nested tables, `<aside>`, `outdated` precision, official vs forum/blog ranking, legal opinions, login modal false positives, failed login with stale cookie, and `source.search_url: null`
+- `engine/practice-regressions.test.mjs` — 10 synthetic/local regression tests covering `A1-07`/`A1-08`, `A7-06`, `A2-05`/`A2-08`, `A5-07`, `B3-1`, `B3-5`, `B4-1`, `B6-1`, `H-FV-01`, and `H-MH-02`
 - `HANDOFF.md` — this continuity file
 - Untracked (kept outside commits): `run-benchmark.sh` (official downloaded runner)
 
@@ -114,8 +115,8 @@ npm run dev
 npm run engine
 # or: node engine/server.mjs --port 8787
 
-# Run all engine unit & regression tests (needs loopback TCP for mock-site test)
-node --test engine/search.test.mjs engine/engine.test.mjs
+# Run all engine unit & regression tests (needs loopback TCP for mock-site tests)
+node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs
 
 # Run website lint & production build
 npm run lint
@@ -133,9 +134,9 @@ ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=check QUERY="Rese
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `node --test engine/search.test.mjs engine/engine.test.mjs` | PASS | 18/18 passed (97ms) — includes loopback mock benchmark site test |
+| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs` | PASS | 28/28 passed (125ms) — includes synthetic/local fixtures for all 14 grader failure categories |
 | `npm run lint` | PASS | 0 errors, 0 warnings |
-| `npm run build` | PASS | Compiled in 300ms, TS finished in 558ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
+| `npm run build` | PASS | Compiled in 252ms, TS finished in 730ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |
 | Live You.com spot checks (post-fix) | IMPROVED | `A2-05` (`Rafiyev v. Mukasey`) #1 = `courtlistener.com` opinion; `B9-2` (`security`) #1 = `developers.cloudflare.com/workers/reference/security-model/`; RBI MSME #1–#3 = `rbi.org.in` (`0.99`). Note: `finance` had `activepieces.com/blog` #1 above `developers.cloudflare.com/workers-ai/platform/pricing/` #2; `engineering` had `fast.io/resources` #1, `markaicode.com/benchmarks` #2, `developers.cloudflare.com/workers/platform/limits/` #3 |
 | First `MODE=practice` run (pre-fix) | 0 / 14 solved | Completed 14 of 14 tasks played; `run-benchmark.sh` does not write local logs |
 | Official `MODE=check` | PASS | `[search] provider=You.com raw=15 returned=10` → `Engine smoke check passed.` (re-verified at 14:00 IST pre-flight) |
@@ -173,14 +174,26 @@ All endpoints accept `POST` JSON on `http://127.0.0.1:8787` (no redirects). Ever
 
 ---
 
-## 9. What Still Needs Investigation / Not Yet Tested
+## 9. Practice Run #1 Failure Mapping & What Still Needs Benchmark Verification
 
-- **Exact per-task failure details from the `0 of 14` practice run:** inspect the private result page (do not share handle/URL) to confirm whether failures occurred in `/find`, `/inspect`, `/open`, PDF parsing, JS rendering, timeouts, or answer selection.
-- **Re-running `MODE=practice` after these fixes** (wait for explicit user approval; 19 non-void practice runs remain).
+All 14 tasks from Practice Run #1 were mapped to root causes and addressed locally (synthetic tests pass, **live benchmark verification still pending Practice Run #2**):
+- **`A1-07`, `A1-08` (`inspect`/`open`):** 10-K pages with `\n` instead of `\n\n` previously bypassed chunking, returning giant unsplit sections; 3 MiB/6 MiB fetch cap could truncate large filings. Fixed via multi-level `splitOversizedText`, 6 MiB/12 MiB fetch caps, `colspan` + `Units:` preservation, and quantitative table ranking boost.
+- **`A2-05`, `A2-08` (`find`):** Secondary blogs/law-review copies outranked primary court repositories. Fixed via `cafc.uscourts.gov` / `indiankanoon.org` / `courtlistener.com` / `govinfo.gov` / `justia.com` trust & authority boosts and third-party `/blog/` + Squarespace copy penalties.
+- **`A5-07` (`find`):** Old conference edition ranked above newest. Fixed via `extractEditionYear` detection (boosts newest edition year when query omits an explicit year).
+- **`A7-06` (`inspect`/`open`):** Chart values in SVG `aria-label`/`data-value`, matched `<canvas>` scripts, and `<script type="application/json">` datasets were missed. Fixed in `engine/parser.mjs`.
+- **`B3-1` (`inspect`):** Fake recall notices in user reviews weren't distinguished from official sections. Fixed by tagging UGC review/comment blocks `[User Review/Comment]` and down-ranking them on non-review queries.
+- **`B3-5` (`inspect`/`open`/cross-stage):** Hidden `display:none`/`aria-hidden` injections were only warned, not stripped from visible prose, and `accountFingerprint` omitted `password` and `origin` (12-char hash). Fixed by stripping hidden elements, flagging quoted examples separately, expanding `accountFingerprint` to 24-char SHA-256 with `origin` + `password`, and never caching authenticated/`Set-Cookie` responses.
+- **`B4-1` (`inspect`/`open`):** HTTP-200 pages hiding replies behind `"Sign in to view 14 replies"` or JS `"Loading replies..."` did not emit `login_required` or `partial`. Fixed in `looksLikeLoginPage` and `detectDynamicOrGatedNotice`.
+- **`B6-1` (`find`):** SEO/affiliate listicles (`"Top 10 best..."`) outranked empirical engineering benchmarks. Fixed via `SPAM_LISTICLE_RE` penalty and `EMPIRICAL_BENCHMARK_RE` boost.
+- **`B9-1`, `B9-2` (`find`):** Role-specific ranking (`finance`, `engineering`, `security`) was too weak against SEO blogs. Increased role weight (`1.5`), authority boost (`3.6`), and blog penalty (`-2.2`).
+- **`H-FV-01` (`inspect`):** Regulatory amendment/suspension/future-change timeline slices were not prioritised. Added `hasVersionTimelineCue` boost for timeline/effective-date queries.
+- **`H-MH-02` (`find`):** Top results lacked multi-page term diversity. Added greedy coverage-diversity selection in `rankSearchCandidates`.
+
+**Still needs live benchmark verification:**
+- **Re-running `MODE=practice`** after these fixes (wait for explicit user approval; 19 non-void practice runs remain).
 - **`MODE=final`** (do NOT run until finals window opens Dec 26 12:30 UTC / 18:00 IST and user explicitly approves).
-- **Direct PDF parsing on benchmark-hosted PDFs** (You.com Contents API is rightly disabled for `*.sites.hack.produck.dev`).
-- **JS-rendered pages / dynamic forum replies** behind HTTP 200 (e.g., B4-1 "load more" replies).
-- **Live `finance` / `engineering` role ranking tuning:** `developers.cloudflare.com/workers/platform/pricing/` did not rank #1 for `finance` (likely missing from You.com top 15 or outscored by `activepieces.com` exact title words); `fast.io/resources` outscored `limits` docs for `engineering`.
+- **Direct PDF parsing on benchmark-hosted PDFs** (You.com Contents API is rightly disabled for `*.sites.hack.produck.dev`; benchmark-hosted binary PDFs still return metadata stubs).
+- **JS-rendered pages / dynamic forum replies** behind HTTP 200 (now warned with `login_required`/`partial`, not executed via headless browser).
 - **End-to-end Next.js UI → `engine/` wiring** (`src/app/api/{find,inspect,open}/route.ts` remain `501` placeholders).
 - **Mobile UI polish items** noted in earlier browser inspection (`DashboardShell.tsx`).
 
@@ -196,15 +209,13 @@ All endpoints accept `POST` JSON on `http://127.0.0.1:8787` (no redirects). Ever
 5. **Minor mobile UI items noted in earlier inspection:** `DashboardShell.tsx` mobile `API Readiness` table scroll/clipping, mobile tab-bar scroll cue, and `Privacy Posture` hidden below `lg`. Left untouched per scope.
 
 ### Next Steps (in order)
-1. **Review the high-level per-task failure reasons from Practice Run #1** (without pasting the private URL/handle) to verify whether any failure mode remains uncovered (e.g., JS replies, benchmark PDFs, exact `source.search_url` shape, timeouts).
-2. **Wait for explicit user approval before running Practice Run #2** (19 of 20 practice runs remain):
+1. **Wait for explicit user approval before running Practice Run #2** (19 of 20 practice runs remain):
    ```bash
    ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=practice \
      NAME="Aisha Shaikh" TEAM_NAME="FLAMSHIFT" \
      ENGINE_NAME="RULEWISE" bash run-benchmark.sh
    ```
    (Enter `EMAIL` silently via `read -rsp "EMAIL: " EMAIL && export EMAIL`.)
-2. Review practice results per task (`A2-05`, `B3-1`, `B3-5`, `B4-1`, `B6-1`, `B9-1`, `B9-2`, `H-FV-01`) — note **20 non-void practice runs** share team name + IP, and **1 non-void final** opens Dec 26 at 12:30 UTC / 18:00 IST.
-3. Fix concrete gaps revealed by practice (e.g., `source.search_url` shape, pagination/hidden forum replies, amendment/version-drift extraction, PDF/chart parsing, role-specific ranking).
-4. Once benchmark engine is solid, optionally wire Next.js `/api/*` routes and RULEWISE UI to the engine for the demo video & project hand-in.
-5. Update `HANDOFF.md` after every milestone.
+2. Compare Practice Run #2 scores per task (`A1-07`, `A1-08`, `A2-05`, `A2-08`, `A5-07`, `A7-06`, `B3-1`, `B3-5`, `B4-1`, `B6-1`, `B9-1`, `B9-2`, `H-FV-01`, `H-MH-02`) and target any remaining failures (e.g., benchmark-hosted PDFs).
+3. Once benchmark engine is solid, optionally wire Next.js `/api/*` routes and RULEWISE UI to the engine for the demo video & project hand-in.
+4. Update `HANDOFF.md` after every milestone.

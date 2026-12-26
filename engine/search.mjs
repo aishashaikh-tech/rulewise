@@ -46,6 +46,9 @@ const HIGH_TRUST_HOSTS = [
   /(^|\.)justia\.com$/i,
   /(^|\.)supremecourt\.gov$/i,
   /(^|\.)uscourts\.gov$/i,
+  /(^|\.)cafc\.uscourts\.gov$/i,
+  /(^|\.)supremecourtofindia\.nic\.in$/i,
+  /(^|\.)indiankanoon\.org$/i,
   /(^|\.)developers\.cloudflare\.com$/i,
   /(^|\.)ietf\.org$/i,
   /(^|\.)w3\.org$/i,
@@ -55,8 +58,17 @@ const HIGH_TRUST_HOSTS = [
 
 const OFFICIAL_DOC_PREFIX_RE = /^(docs|developer|developers|support|legal|regulatory|help|api|reference)\./i;
 const COMMUNITY_FORUM_RE = /^(community|forum|forums|discuss|discussions|answers|qa)\./i;
-const THIRD_PARTY_BLOG_PATH_RE = /\/(blog|blogs|insights|showcase|guides?|articles?|news)\//i;
+const THIRD_PARTY_BLOG_PATH_RE = /\/(blog|blogs|insights|showcase|guides?|articles?|news|resources|compare)\//i;
 const LOW_QUALITY_COPY_PATH_RE = /(creightonlrev|squarespace\.com\/static)/i;
+const SPAM_LISTICLE_RE = /\b(top\s+\d+\s+best|best\s+\d+\s+|we\s+reviewed|buyer'?s?\s+guide|affiliate\s+link|sponsored\s+post|click\s+here\s+to\s+buy)\b/i;
+const EMPIRICAL_BENCHMARK_RE = /\b(benchmark(?:ed|s|ing)?|we\s+tested|measured|load\s+test|throughput|latency|p95|p99|ops\/sec|jobs\/sec|rps|methodology|single\s+server)\b/i;
+
+function extractEditionYear(title = "", url = "") {
+  const s = `${title} ${url}`;
+  const matches = [...s.matchAll(/\b(201[5-9]|202[0-9]|2030)\b/g)].map((m) => Number(m[1]));
+  if (!matches.length) return null;
+  return Math.max(...matches);
+}
 
 const LOW_QUALITY_AGGREGATOR_HOSTS = [
   /(^|\.)scribd\.com$/i,
@@ -154,12 +166,18 @@ function estimateTrust(url, title = "", snippet = "", isBenchmarkSource = false)
   if (
     !isLowQualityAggregatorHost(url) &&
     !isCommunityForumHost(url) &&
-    /\b(benchmark|measured|experiment|methodology|primary source|official|gazette|notification|circular|opinion|judgment)\b/i.test(combined)
+    EMPIRICAL_BENCHMARK_RE.test(combined)
   ) {
-    score += 0.05;
+    score += 0.14;
+  } else if (
+    !isLowQualityAggregatorHost(url) &&
+    !isCommunityForumHost(url) &&
+    /\b(primary source|official|gazette|notification|circular|opinion|judgment)\b/i.test(combined)
+  ) {
+    score += 0.06;
   }
-  if (LOW_TRUST_CUES.some((re) => re.test(combined))) {
-    score -= 0.16;
+  if (SPAM_LISTICLE_RE.test(combined) || LOW_TRUST_CUES.some((re) => re.test(combined))) {
+    score -= 0.22;
   }
   return Math.max(0.1, Math.min(0.99, Math.round(score * 100) / 100));
 }
@@ -644,7 +662,19 @@ export function rankSearchCandidates(
   const coreTerms = tokenizeQuery(cleanQuery);
   const roleTerms = role && role.trim() ? tokenizeQuery(expandRoleTerms(role)) : [];
   const queryLower = cleanQuery.toLowerCase();
+  const queryHasExplicitYear = /\b(19\d{2}|20\d{2})\b/.test(cleanQuery);
   const maxAgeDays = freshness?.max_age_days || null;
+
+  // Determine the newest edition year present among relevant candidates (A5-07 defense)
+  let newestEditionYear = null;
+  if (!queryHasExplicitYear) {
+    for (const item of deduped) {
+      const yr = extractEditionYear(item.title, item.url);
+      if (yr && (!newestEditionYear || yr > newestEditionYear)) {
+        newestEditionYear = yr;
+      }
+    }
+  }
 
   const scored = deduped.map((item) => {
     const validDate = normalizeDate(item.date);
@@ -656,6 +686,7 @@ export function rankSearchCandidates(
         return "";
       }
     })();
+    const combined = `${item.title || ""} ${item.snippet || ""}`;
     const coreMatch = scoreTextMatch(
       `${item.snippet || ""} ${urlPathText}`,
       coreTerms,
@@ -687,7 +718,7 @@ export function rankSearchCandidates(
       if (isOfficialRegulatoryHost(item.url)) {
         authorityBoost = 4.0;
       } else if (isHighTrustHost(item.url) || isOfficialDocHost(item.url)) {
-        authorityBoost = 3.2;
+        authorityBoost = 3.6;
       }
     }
     const isThirdPartyBlogOrCopy =
@@ -695,8 +726,21 @@ export function rankSearchCandidates(
       !isPrimarySourceUrl(item.url) &&
       (THIRD_PARTY_BLOG_PATH_RE.test(item.url) || LOW_QUALITY_COPY_PATH_RE.test(item.url));
     const forumPenalty = !item.isBenchmarkSource && isCommunityForumHost(item.url) ? -1.8 : 0;
-    const blogPenalty = isThirdPartyBlogOrCopy ? -1.6 : 0;
+    const blogPenalty = isThirdPartyBlogOrCopy ? -2.2 : 0;
+    const spamPenalty = SPAM_LISTICLE_RE.test(combined) ? -3.0 : 0;
+    const empiricalBoost =
+      !SPAM_LISTICLE_RE.test(combined) && EMPIRICAL_BENCHMARK_RE.test(combined) ? 2.5 : 0;
     const aggregatorPenalty = isLowQualityAggregatorHost(item.url) ? -3.0 : 0;
+
+    // Prefer newest conference/edition year when the user didn't specify an older year (A5-07)
+    let editionBoost = 0;
+    if (!queryHasExplicitYear && newestEditionYear && isRelevant) {
+      const yr = extractEditionYear(item.title, item.url);
+      if (yr) {
+        if (yr === newestEditionYear) editionBoost = 2.2;
+        else editionBoost = -Math.min(4.0, (newestEditionYear - yr) * 1.1);
+      }
+    }
 
     const freshOk = isWithinFreshness(validDate, maxAgeDays, nowMs);
     let recencyBoost = 0;
@@ -708,27 +752,59 @@ export function rankSearchCandidates(
     }
     const benchmarkBoost = item.isBenchmarkSource ? 3.0 : 0;
 
+    // Track which query terms this candidate covers (for H-MH-02 multi-page diversity)
+    const lowerText = `${item.title || ""} ${item.snippet || ""} ${urlPathText}`.toLowerCase();
+    const coveredTerms = new Set(coreTerms.filter((t) => lowerText.includes(t)));
+
     // Scale base trust influence by relevance when comparing unrelated official pages
     const trustWeight = isRelevant ? trust * 2.5 : trust * 0.5;
     const totalScore =
       coreMatch +
-      roleMatch * 1.15 +
+      roleMatch * 1.5 +
       exactTitleBoost +
       trustWeight +
       authorityBoost +
       forumPenalty +
       blogPenalty +
+      spamPenalty +
+      empiricalBoost +
       aggregatorPenalty +
+      editionBoost +
       recencyBoost +
       benchmarkBoost;
 
-    return { ...item, date: validDate, trust, freshOk, totalScore };
+    return { ...item, date: validDate, trust, freshOk, totalScore, coveredTerms };
   });
 
   // Strict freshness: when max_age_days is set, exclude out-of-window and undated items.
   // If zero items qualify, return [] rather than falling back to stale results.
-  const rankedPool = maxAgeDays ? scored.filter((item) => item.freshOk) : scored;
-  rankedPool.sort((a, b) => b.totalScore - a.totalScore);
+  const filteredPool = maxAgeDays ? scored.filter((item) => item.freshOk) : scored;
+
+  // Greedy diversity-aware selection for top 10 (rewards distinct pages covering uncovered query terms)
+  const remaining = [...filteredPool];
+  const selected = [];
+  const globalCovered = new Set();
+  while (remaining.length > 0 && selected.length < 10) {
+    let bestIdx = 0;
+    let bestAdjusted = -Infinity;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const c = remaining[i];
+      let newTermCount = 0;
+      for (const t of c.coveredTerms) {
+        if (!globalCovered.has(t)) newTermCount += 1;
+      }
+      const diversityBonus = selected.length > 0 ? Math.min(2.0, newTermCount * 0.7) : 0;
+      const adj = c.totalScore + diversityBonus;
+      if (adj > bestAdjusted) {
+        bestAdjusted = adj;
+        bestIdx = i;
+      }
+    }
+    const [picked] = remaining.splice(bestIdx, 1);
+    for (const t of picked.coveredTerms) globalCovered.add(t);
+    selected.push(picked);
+  }
+  const rankedPool = selected;
 
   return rankedPool.slice(0, 10).map((item) => ({
     url: item.url,

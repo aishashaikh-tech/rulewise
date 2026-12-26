@@ -42,7 +42,7 @@ function getSetCookieList(headers) {
 
 function getCookieHeader(origin, account) {
   if (!account) return "";
-  const key = `${origin}|${accountFingerprint(account)}`;
+  const key = `${origin}|${accountFingerprint(account, origin)}`;
   const stored = sessionCookies.get(key) || "";
   if (!account.cookie) return stored;
   return mergeCookies(account.cookie, stored ? stored.split(";") : []);
@@ -52,7 +52,7 @@ function storeCookies(origin, account, headers) {
   if (!account) return;
   const list = getSetCookieList(headers);
   if (!list.length) return;
-  const key = `${origin}|${accountFingerprint(account)}`;
+  const key = `${origin}|${accountFingerprint(account, origin)}`;
   const prev = sessionCookies.get(key) || account.cookie || "";
   sessionCookies.set(key, mergeCookies(prev, list));
 }
@@ -76,12 +76,49 @@ export function looksLikeLoginPage(status, html, finalUrl = "") {
     if (/<input[^>]+type=["']password["']/i.test(html || "")) return true;
   }
   if (!html) return false;
+  const plainText = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const hasPasswordInput = /<input[^>]+type=["']password["']/i.test(html);
+  // HTTP-200 soft login gates (e.g. forums hiding replies behind sign-in text)
+  const softGateMatch =
+    /\b(sign\s*in|log\s*in|register|create\s+an?\s+account)\s+(to\s+(view|read|see|unlock|access)\s+(the\s+)?(\d+\s+)?(replies|comments|answers|posts|thread|content|full\s+article)|required\s+to\s+(view|read|see))\b/i.test(
+      plainText,
+    ) || /\b\d+\s+(replies|comments|answers)\s+(hidden|behind\s+(a\s+)?login|require\s+(sign\s*in|login))\b/i.test(plainText);
+  if (softGateMatch) return true;
   if (!hasPasswordInput) return false;
   // Require a sign-in cue AND short visible content so a header login modal doesn't false-positive
-  const plainText = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const hasSignInCue = /\b(sign\s*in|log\s*in|password|authentication\s+required|please\s+login|members?\s+only)\b/i.test(plainText);
   return hasSignInCue && plainText.length < 1500 && !/<article\b/i.test(html);
+}
+
+/**
+ * Detects HTTP-200 pages that appear to require JavaScript or dynamic loading
+ * to reveal replies/content.
+ */
+export function detectDynamicOrGatedNotice(html) {
+  if (!html) return null;
+  const plainText = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const noscriptCue = /<noscript\b[^>]*>([\s\S]*?)<\/noscript>/i.exec(html)?.[1] || "";
+  if (
+    /\b(enable\s+javascript|requires?\s+javascript|javascript\s+is\s+disabled)\b/i.test(
+      `${noscriptCue} ${plainText}`,
+    ) &&
+    plainText.length < 1500
+  ) {
+    return "Page appears to require JavaScript to render full content or replies.";
+  }
+  if (
+    /\b(loading\s+(replies|comments|answers|posts|data)\.{0,3}|click\s+to\s+load\s+(more\s+)?(replies|comments))\b/i.test(
+      plainText,
+    )
+  ) {
+    return "Page references dynamically loaded replies/comments that may not be present in static HTML.";
+  }
+  return null;
 }
 
 /**
@@ -347,6 +384,8 @@ export async function fetchTargetPage(
 
     const { text, truncated } = await readBoundedText(res, maxBytes);
     const loginWall = looksLikeLoginPage(res.status, text, current.href);
+    const dynamicGate = detectDynamicOrGatedNotice(text);
+    const hadSetCookie = getSetCookieList(res.headers).length > 0;
 
     if (loginWall && !triedLogin && scopedAccount?.login_url && scopedAccount?.password) {
       triedLogin = true;
@@ -367,6 +406,8 @@ export async function fetchTargetPage(
       body: text,
       truncated,
       loginRequired: loginWall,
+      dynamicGate,
+      hadSetCookie,
       isBinary: false,
       isBenchmark: isBenchmarkSiteHost(current.hostname),
     };

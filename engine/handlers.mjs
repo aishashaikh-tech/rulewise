@@ -27,8 +27,18 @@ const PAGE_CACHE_TTL_MS = 90_000;
 const PAGE_CACHE_MAX = 40;
 const pageCache = new Map();
 
+function cacheKeyFor(url, account) {
+  let origin = "";
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    origin = "";
+  }
+  return `${url}|${accountFingerprint(account, origin)}`;
+}
+
 function getCachedDoc(url, account) {
-  const key = `${url}|${accountFingerprint(account)}`;
+  const key = cacheKeyFor(url, account);
   const entry = pageCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
@@ -38,8 +48,9 @@ function getCachedDoc(url, account) {
   return entry.doc;
 }
 
-function setCachedDoc(url, account, doc) {
-  const key = `${url}|${accountFingerprint(account)}`;
+function setCachedDoc(url, account, doc, { cacheable = true } = {}) {
+  if (!cacheable) return;
+  const key = cacheKeyFor(url, account);
   if (pageCache.size >= PAGE_CACHE_MAX) {
     const oldestKey = pageCache.keys().next().value;
     if (oldestKey) pageCache.delete(oldestKey);
@@ -113,9 +124,11 @@ async function fetchAndParseDocument(rawUrl, account, { preferLargeTimeout = fal
 
   const isLargeLikely =
     preferLargeTimeout ||
-    /\.(pdf|csv|xml|txt|json)$/i.test(parsed.pathname);
-  const timeoutMs = isLargeLikely ? 45_000 : 16_000;
-  const maxBytes = isLargeLikely ? 8 * 1024 * 1024 : 3 * 1024 * 1024;
+    /\.(pdf|csv|xml|txt|json)$/i.test(parsed.pathname) ||
+    /sec\.gov|10-k|10-q|annual[-_ ]?report|edgar|Archives\/edgar/i.test(parsed.href);
+  const timeoutMs = isLargeLikely ? 45_000 : 18_000;
+  // Allow up to 12 MiB for large HTML/financial filings so financial tables aren't silently truncated
+  const maxBytes = isLargeLikely ? 12 * 1024 * 1024 : 6 * 1024 * 1024;
 
   let fetched = null;
   let fetchError = null;
@@ -172,7 +185,14 @@ async function fetchAndParseDocument(rawUrl, account, { preferLargeTimeout = fal
     ]);
   }
 
-  setCachedDoc(parsed.href, account, doc);
+  // Never cache authenticated responses, Set-Cookie responses, login gates, or HTTP errors
+  const cacheable =
+    !account &&
+    !fetched.hadSetCookie &&
+    !fetched.loginRequired &&
+    fetched.status >= 200 &&
+    fetched.status < 300;
+  setCachedDoc(parsed.href, account, doc, { cacheable });
   return doc;
 }
 
@@ -268,11 +288,34 @@ export async function handleInspect(body) {
   const doc = await fetchAndParseDocument(body.url, account);
 
   const queryTerms = tokenizeQuery(body.query);
-  const ranked = doc.slices.map((slice, index) => ({
-    slice,
-    index,
-    score: scoreTextMatch(slice.content, queryTerms, slice.title),
-  }));
+  const wantsQuantitative =
+    /\b(revenue|income|inventory|inventories|assets|liabilities|cash|eps|margin|sales|profit|loss|debt|equity|cost|price|pricing|fee|charge|limit|cpu|memory|weeks?|percent|%|billion|million|thousand|\$|₹|table|chart|figure|number|total|amount)\b/i.test(
+      body.query,
+    );
+  const wantsReviews = /\b(reviews?|comments?|ratings?|feedback|customers?\s+say)\b/i.test(
+    body.query,
+  );
+  const ranked = doc.slices.map((slice, index) => {
+    let score = scoreTextMatch(slice.content, queryTerms, slice.title);
+    // Boost tables/charts when the query seeks quantitative figures (10-K, inventory, pricing, limits)
+    if (wantsQuantitative && (slice.kind === "table" || slice.kind === "chart")) {
+      score += score > 0 ? 3.5 : 0.75;
+    }
+    // Slight preference for primary/non-UGC sections over user review/comment slices (fake recall defense)
+    if (!wantsReviews && slice.isUserGenerated) {
+      score -= 1.5;
+    }
+    // Prefer timeline/amendment clauses slightly on regulatory/effective-date queries
+    if (
+      slice.hasVersionTimeline &&
+      /\b(amend|suspend|effective|limit|date|current|as\s+of|on\s+\d|future|deposit|deadline|change)\b/i.test(
+        body.query,
+      )
+    ) {
+      score += 2.0;
+    }
+    return { slice, index, score };
+  });
 
   // Rank most query-relevant slices first while preserving document order on ties
   ranked.sort((a, b) => {
