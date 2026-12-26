@@ -1,6 +1,7 @@
 import http from "node:http";
 import { loadLocalEnv, getYouApiKey } from "./env.mjs";
 import { handleFind, handleInspect, handleOpen } from "./handlers.mjs";
+import { logEndpointSummary } from "./logger.mjs";
 import {
   ContractError,
   REPLY_LIMITS,
@@ -95,13 +96,35 @@ const server = http.createServer(async (req, res) => {
   }
 
   let body;
+  const started = performance.now();
   try {
     body = await readJsonBody(req);
     const handler = ROUTES[urlPath];
     const reply = await handler(body);
+    const bytes = Buffer.byteLength(JSON.stringify(reply), "utf8");
+    const count = Array.isArray(reply?.results)
+      ? reply.results.length
+      : Array.isArray(reply?.outline)
+        ? reply.outline.length
+        : 1;
+    logEndpointSummary({
+      endpoint: urlPath,
+      status: 200,
+      ms: performance.now() - started,
+      count,
+      date: reply?.date ?? null,
+      warnings: reply?.warnings || [],
+      bytes,
+    });
     sendJson(res, 200, reply, urlPath);
   } catch (err) {
     if (err instanceof ContractError) {
+      logEndpointSummary({
+        endpoint: urlPath,
+        status: err.status || 400,
+        ms: performance.now() - started,
+        errorCode: err.code,
+      });
       sendJson(
         res,
         err.status || 400,
@@ -116,6 +139,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const safeMsg = redactSecrets(err?.message || "Unexpected engine error.", body?.account);
+    logEndpointSummary({
+      endpoint: urlPath,
+      status: 500,
+      ms: performance.now() - started,
+      errorCode: "internal",
+    });
     sendJson(
       res,
       500,

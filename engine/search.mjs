@@ -327,6 +327,9 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
 
   const deadline = Date.now() + Math.min(timeoutMs, 14_000);
   const coreTerms = tokenizeQuery(query);
+  const roleTerms = role && role.trim() ? tokenizeQuery(expandRoleTerms(role)) : [];
+  const effectiveRoleQuery = buildEffectiveQuery(query, role);
+  const hasRole = Boolean(role && role.trim() && effectiveRoleQuery !== query);
   const visited = new Set();
   const collected = new Map();
   let bestStrength = -1;
@@ -393,10 +396,24 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
 
   const urlsToTry = [];
   if (/\{query\}|\{q\}|\{searchTerms\}|%s/i.test(searchUrl)) {
+    if (hasRole) {
+      urlsToTry.push(
+        searchUrl.replace(
+          /\{query\}|\{q\}|\{searchTerms\}|%s/gi,
+          encodeURIComponent(effectiveRoleQuery),
+        ),
+      );
+    }
     urlsToTry.push(
       searchUrl.replace(/\{query\}|\{q\}|\{searchTerms\}|%s/gi, encodeURIComponent(query)),
     );
   } else {
+    if (hasRole) {
+      const withRole = new URL(baseParsed.href);
+      if (!withRole.searchParams.has("q")) withRole.searchParams.set("q", effectiveRoleQuery);
+      if (!withRole.searchParams.has("role")) withRole.searchParams.set("role", role.trim());
+      urlsToTry.push(withRole.href);
+    }
     const withQ = new URL(baseParsed.href);
     if (!withQ.searchParams.has("q")) {
       withQ.searchParams.set("q", query);
@@ -407,7 +424,7 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
     for (const param of ["query", "search", "s"]) {
       const alt = new URL(baseParsed.href);
       if (!alt.searchParams.has(param)) {
-        alt.searchParams.set(param, query);
+        alt.searchParams.set(param, hasRole ? effectiveRoleQuery : query);
         urlsToTry.push(alt.href);
       }
     }
@@ -427,7 +444,8 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
           const formUrl = new URL(form.actionUrl);
           if (formUrl.origin !== baseParsed.origin) continue;
           for (const [k, v] of form.defaults) formUrl.searchParams.set(k, v);
-          formUrl.searchParams.set(form.paramName, query);
+          formUrl.searchParams.set(form.paramName, hasRole ? effectiveRoleQuery : query);
+          if (hasRole) formUrl.searchParams.set("role", role.trim());
           if (!visited.has(formUrl.href) && !urlsToTry.includes(formUrl.href)) {
             urlsToTry.push(formUrl.href);
           }
@@ -439,14 +457,14 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
 
     const batch = extractFromPage(page);
     if (!batch.length) continue;
-    const strength = batchMatchStrength(batch, coreTerms);
+    const strength = batchMatchStrength(batch, [...coreTerms, ...roleTerms]);
     ingestCandidates(batch);
     if (strength > bestStrength) {
       bestStrength = strength;
       matchedPage = page;
     }
-    // Stop searching parameter variants once we have strong query-matched hits
-    if (strength >= 4) break;
+    // Stop searching parameter variants once we have strong query+role-matched hits
+    if (strength >= (hasRole ? 6 : 4)) break;
   }
 
   // Follow up to 2 pagination "next" pages from the best HTML result page
@@ -473,10 +491,39 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
 
   const all = [...collected.values()];
 
+  // Bounded same-origin 2nd-hop link expansion ONLY when query signals multi-page dependency
+  const needsMultiPage =
+    /\b(and|both|compare|between|amend|amendment|suspend|after|before|linked|cited|reference)\b/i.test(
+      query,
+    ) || (coreTerms.length >= 4 && all.length > 0 && all.length <= 2);
+
+  if (needsMultiPage && all.length > 0 && Date.now() < deadline - 2000) {
+    const hopSeeds = all
+      .filter((c) => c.isBenchmarkSource && !visited.has(c.url))
+      .sort(
+        (a, b) =>
+          scoreTextMatch(b.snippet || "", coreTerms, b.title || "") -
+          scoreTextMatch(a.snippet || "", coreTerms, a.title || ""),
+      )
+      .slice(0, 2);
+
+    for (const seed of hopSeeds) {
+      if (Date.now() >= deadline - 1500) break;
+      const seedPage = await fetchCandidatePage(seed.url);
+      if (!seedPage || seedPage.contentType.includes("json")) continue;
+      const linked = extractFromPage(seedPage)
+        .filter((l) => l.isBenchmarkSource && !collected.has(canonicalizeUrl(l.url)))
+        .slice(0, 6);
+      ingestCandidates(linked);
+    }
+  }
+
+  const expandedAll = [...collected.values()];
+
   // If strict freshness is requested and top benchmark candidates lack snippet dates,
   // inspect up to 4 most-relevant same-origin pages briefly to recover real dates.
-  if (freshness?.max_age_days && all.length > 0 && Date.now() < deadline - 1500) {
-    const undated = all
+  if (freshness?.max_age_days && expandedAll.length > 0 && Date.now() < deadline - 1500) {
+    const undated = expandedAll
       .filter((c) => !normalizeDate(c.date) && c.isBenchmarkSource)
       .sort(
         (a, b) =>
@@ -503,20 +550,20 @@ async function searchBenchmarkSource(searchUrl, query, role, freshness, account,
     );
   }
 
-  return all;
+  return expandedAll;
 }
 
 /**
  * Primary public web search via You.com Web Search API (POST https://ydc-index.io/v1/search).
  * Uses X-API-Key header strictly server-side from YDC_API_KEY / YOU_API_KEY.
  */
-async function searchYouCom(query, role, freshness, timeoutMs) {
+async function searchYouCom(query, role, freshness, timeoutMs, count = 15) {
   const apiKey = getYouApiKey();
   if (!apiKey) return null;
 
   const payload = {
     query: buildEffectiveQuery(query, role),
-    count: 15,
+    count,
   };
   const youFreshness = mapFreshnessForYou(freshness);
   if (youFreshness) payload.freshness = youFreshness;
@@ -744,6 +791,16 @@ export function rankSearchCandidates(
     const aggregatorPenalty = isLowQualityAggregatorHost(item.url) ? -3.0 : 0;
     const irrelevancePenalty = !isRelevant && coreMatch < 1.5 ? -4.0 : 0;
 
+    // Product/entity mismatch guard (e.g. Cloudflare Workers vs Workers AI / KV)
+    let productMatchAdj = 0;
+    if (/\bcloudflare\s+workers\b/i.test(cleanQuery) && !/\bai\b/i.test(cleanQuery)) {
+      if (/\/workers-ai\/|\bworkers\s+ai\b/i.test(`${item.url} ${item.title}`)) {
+        productMatchAdj = -4.5;
+      } else if (/^https?:\/\/developers\.cloudflare\.com\/workers\/(platform|reference)\//i.test(item.url)) {
+        productMatchAdj = 2.8;
+      }
+    }
+
     // Prefer newest conference/edition year when the user didn't specify an older year (A5-07)
     let editionBoost = 0;
     if (!queryHasExplicitYear && newestEditionYear && isRelevant) {
@@ -787,6 +844,7 @@ export function rankSearchCandidates(
       empiricalBoost +
       aggregatorPenalty +
       irrelevancePenalty +
+      productMatchAdj +
       editionBoost +
       recencyBoost +
       benchmarkBoost;
@@ -869,10 +927,27 @@ export async function runFindSearch({
   } else {
     const hasYouKey = Boolean(getYouApiKey());
     if (hasYouKey) {
+      const isLegalQuery =
+        /(?:\bv\.|\bvs\.|\bf\.2d|\bf\.3d|\bf\.4th|\bu\.s\.|\bs\.ct\.|\bscc\b|\bair\s+\d{4}\b|\bcir\.|\bsupreme\s+court\b)/i.test(
+          cleanQuery,
+        );
+      const hasExplicitYear = /\b(19\d{2}|20\d{2})\b/.test(cleanQuery);
+      const shouldAddYearPass = !freshness && !isLegalQuery && !hasExplicitYear;
+
       try {
-        const youResults = await searchYouCom(cleanQuery, role, freshness, timeoutMs);
-        if (youResults && youResults.length > 0) {
-          rawCandidates = youResults;
+        if (shouldAddYearPass) {
+          const [baseRes, yearRes] = await Promise.allSettled([
+            searchYouCom(cleanQuery, role, null, timeoutMs, 15),
+            searchYouCom(cleanQuery, role, { max_age_days: 365 }, Math.min(timeoutMs, 8000), 10),
+          ]);
+          const baseList = baseRes.status === "fulfilled" && Array.isArray(baseRes.value) ? baseRes.value : [];
+          const yearList = yearRes.status === "fulfilled" && Array.isArray(yearRes.value) ? yearRes.value : [];
+          rawCandidates = [...yearList, ...baseList];
+        } else {
+          const youResults = await searchYouCom(cleanQuery, role, freshness, timeoutMs, 15);
+          if (youResults && youResults.length > 0) {
+            rawCandidates = youResults;
+          }
         }
       } catch (err) {
         console.warn(`[search] You.com failed (${err?.message || "unknown"}); using fallback`);

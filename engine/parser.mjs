@@ -468,6 +468,24 @@ export function detectOutdatedOrVersionDrift(primaryText, docDate) {
   return makeWarning("outdated", cues[0]);
 }
 
+/**
+ * Replaces the exact leaf table ranges returned by extractBalancedTables()
+ * without using a non-greedy regex, preserving any prose/headings inside outer layout tables.
+ */
+function replaceTableRanges(html, extractedTables) {
+  if (!extractedTables || !extractedTables.length) return html;
+  const sorted = [...extractedTables].sort((a, b) => a.index - b.index);
+  let out = "";
+  let cursor = 0;
+  for (const tbl of sorted) {
+    if (tbl.index < cursor) continue;
+    out += html.slice(cursor, tbl.index);
+    out += "\n[Table extracted as separate slice]\n";
+    cursor = tbl.index + tbl.html.length;
+  }
+  out += html.slice(cursor);
+  return out;
+}
 function detectSoftNotFound(status, title, bodyText) {
   if (status === 404 || status === 410) return true;
   if (bodyText.length < 900) {
@@ -1235,11 +1253,12 @@ export function parseDocument({
   }
 
   // 3. Extract prose sections split by headings.
-  // Replace already-extracted tables with compact markers so giant tables aren't flattened into prose blobs,
+  // Replace exact extracted table ranges cleanly (depth-aware, preserving surrounding layout prose),
   // and tag user-generated review/comment blocks clearly (fake-recall defense).
-  const bodyWithoutTables = cleaned
-    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
-    .replace(/<table\b[\s\S]*?<\/table>/gi, "\n[Table extracted as separate slice]\n");
+  const bodyWithoutTables = replaceTableRanges(
+    cleaned.replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " "),
+    extractedTables,
+  );
 
   const sectionChunks = bodyWithoutTables.split(/(<h[1-5]\b[^>]*>[\s\S]*?<\/h[1-5]>)/gi);
 

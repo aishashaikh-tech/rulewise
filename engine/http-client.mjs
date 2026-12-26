@@ -7,8 +7,16 @@ import {
   redactSecrets,
 } from "./security.mjs";
 
-const USER_AGENT =
+const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (compatible; RulewiseSearchEngine/1.0; +https://github.com/rulewise)";
+
+/**
+ * Returns the configured User-Agent (e.g. an authentic team contact UA for SEC EDGAR
+ * supplied privately via ENGINE_USER_AGENT) without inventing any fake contact email.
+ */
+function getUserAgent() {
+  return process.env.ENGINE_USER_AGENT?.trim() || DEFAULT_USER_AGENT;
+}
 
 // Scoped in-memory cookie jar keyed by `${origin}|${accountFingerprint}`
 // Cleared automatically on process exit. Never logged or persisted.
@@ -147,7 +155,7 @@ async function attemptScopedLogin(account, targetOrigin, timeoutMs) {
     const getRes = await fetch(loginUrl.href, {
       method: "GET",
       headers: {
-        "User-Agent": USER_AGENT,
+        "User-Agent": getUserAgent(),
         Accept: "text/html,application/xhtml+xml,application/json,*/*;q=0.8",
         ...(beforeCookie && { Cookie: beforeCookie }),
       },
@@ -202,7 +210,7 @@ async function attemptScopedLogin(account, targetOrigin, timeoutMs) {
     const postRes = await fetch(actionUrl, {
       method: "POST",
       headers: {
-        "User-Agent": USER_AGENT,
+        "User-Agent": getUserAgent(),
         "Content-Type": hasHtmlForm
           ? "application/x-www-form-urlencoded"
           : "application/json",
@@ -297,7 +305,7 @@ export async function fetchTargetPage(
       res = await fetch(current.href, {
         method: "GET",
         headers: {
-          "User-Agent": USER_AGENT,
+          "User-Agent": getUserAgent(),
           Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5",
           "Accept-Language": "en-US,en;q=0.8",
           ...(cookieHeader && { Cookie: cookieHeader }),
