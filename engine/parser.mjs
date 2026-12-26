@@ -701,9 +701,21 @@ function findNearestUnitCue(htmlBefore, tableMarkdown = "") {
 }
 
 function findNearestHeading(htmlBefore) {
-  const matches = [...htmlBefore.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
-  if (!matches.length) return "";
-  return clampText(stripTags(matches[matches.length - 1][2]), 120);
+  const tail = htmlBefore.slice(-3000);
+  const hMatches = [...tail.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
+  const lastH = hMatches.length ? hMatches[hMatches.length - 1] : null;
+  const boldMatches = [
+    ...tail.matchAll(
+      /<(?:p|div|td)\b[^>]*>\s*(?:<span\b[^>]*>\s*)?<(?:b|strong)\b[^>]*>([\s\S]{4,120}?)<\/(?:b|strong)>\s*(?:<\/span>\s*)?<\/(?:p|div|td)>/gi,
+    ),
+  ];
+  const lastBold = boldMatches.length ? boldMatches[boldMatches.length - 1] : null;
+  if (lastBold && (!lastH || (lastBold.index ?? 0) > (lastH.index ?? 0))) {
+    const cleanedBold = clampText(stripTags(lastBold[1]), 120);
+    if (cleanedBold && cleanedBold.length >= 4) return cleanedBold;
+  }
+  if (lastH) return clampText(stripTags(lastH[2]), 120);
+  return "";
 }
 
 function extractInlineChartScripts(html) {
@@ -716,7 +728,7 @@ function extractInlineChartScripts(html) {
     if (/application\/ld\+json/i.test(attrs)) continue;
     const isJsonData = /application\/json/i.test(attrs);
     const hasChartCue =
-      /new\s+Chart\s*\(|Highcharts\.chart|echarts\.init|Plotly\.(?:newPlot|react)|labels\s*:\s*\[|datasets\s*:\s*\[|"series"\s*:|"data"\s*:\s*\[/i.test(
+      /new\s+Chart\s*\(|Highcharts\.chart|echarts\.init|Plotly\.(?:newPlot|react)|labels\s*:\s*\[|datasets\s*:\s*\[|series\s*:\s*\[|"series"\s*:|"data"\s*:\s*\[|\btype\s*:\s*['"](?:bar|line|pie|doughnut|area|scatter)['"]/i.test(
         code,
       );
     if (
@@ -799,7 +811,7 @@ function parsePlainTextDocument(rawText, url, lastModified) {
   const warnings = [];
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
   const docDate =
-    extractDateFromText(text.slice(0, 3000)) ||
+    extractNewestDateFromText(text.slice(0, 3000)) ||
     (lastModified && !Number.isNaN(Date.parse(lastModified))
       ? new Date(lastModified).toISOString().slice(0, 10)
       : null);
@@ -808,39 +820,103 @@ function parsePlainTextDocument(rawText, url, lastModified) {
   const outdated = detectOutdatedOrVersionDrift(text, docDate);
   if (outdated) warnings.push(outdated);
 
-  const chunks = [];
-  const paragraphs = text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-  let current = "";
-  let idx = 1;
-  for (const para of paragraphs) {
-    if (current && current.length + para.length > 2600) {
-      chunks.push({
-        slice_id: `sec-${String(idx).padStart(2, "0")}`,
+  const slices = [];
+  let tableIdx = 1;
+  let secIdx = 1;
+
+  // Split into sections on Markdown headings (# .. ####) while extracting Markdown pipe tables
+  const lines = text.split("\n");
+  let currentHeading = "";
+  let bufferLines = [];
+
+  const flushProse = (heading, proseLines) => {
+    const body = proseLines.join("\n").trim();
+    if (!body || body.length < 15) return;
+    const chunks = splitOversizedText(body, 1800);
+    chunks.forEach((chunk, idx) => {
+      const partTitle =
+        chunks.length > 1
+          ? `${heading || `Section ${secIdx}`} (part ${idx + 1})`
+          : heading || clampText(chunk.split("\n")[0], 100) || `Section ${secIdx}`;
+      const content = heading ? `${partTitle}\n\n${chunk}` : chunk;
+      slices.push({
+        slice_id:
+          chunks.length > 1
+            ? `sec-${String(secIdx).padStart(2, "0")}-${slugify(heading || "section")}-p${idx + 1}`
+            : `sec-${String(secIdx).padStart(2, "0")}-${slugify(heading || partTitle)}`,
         kind: "section",
-        title: clampText(current.split("\n")[0], 100) || `Section ${idx}`,
-        content: current,
-        date: extractDateFromText(current) || docDate,
+        title: partTitle,
+        content,
+        date: extractNewestDateFromText(content) || docDate,
+        hasVersionTimeline: hasVersionTimelineCue(content),
       });
-      idx += 1;
-      current = para;
-    } else {
-      current = current ? `${current}\n\n${para}` : para;
+    });
+    secIdx += 1;
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushProse(currentHeading, bufferLines);
+      bufferLines = [];
+      currentHeading = clampText(headingMatch[2], 140);
+      i += 1;
+      continue;
     }
+
+    // Detect Markdown pipe table (header row + separator row | --- |)
+    if (
+      line.trim().startsWith("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(lines[i + 1])
+    ) {
+      flushProse(currentHeading, bufferLines);
+      bufferLines = [];
+      const tableLines = [line, lines[i + 1]];
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        tableLines.push(lines[i]);
+        i += 1;
+      }
+      const mdTable = tableLines.join("\n");
+      const tblTitle = currentHeading || `Table ${tableIdx}`;
+      slices.push({
+        slice_id: `tbl-${String(tableIdx).padStart(2, "0")}-${slugify(tblTitle, "data")}`,
+        kind: "table",
+        title: tblTitle,
+        content: mdTable,
+        date: extractNewestDateFromText(mdTable) || docDate,
+        hasVersionTimeline: hasVersionTimelineCue(mdTable),
+      });
+      tableIdx += 1;
+      continue;
+    }
+
+    bufferLines.push(line);
+    i += 1;
   }
-  if (current) {
-    chunks.push({
-      slice_id: `sec-${String(idx).padStart(2, "0")}`,
+  flushProse(currentHeading, bufferLines);
+
+  if (!slices.length && text) {
+    slices.push({
+      slice_id: "sec-01-main",
       kind: "section",
-      title: clampText(current.split("\n")[0], 100) || `Section ${idx}`,
-      content: current,
-      date: extractDateFromText(current) || docDate,
+      title: clampText(text.split("\n")[0], 120) || "Main content",
+      content: text.slice(0, 1800),
+      date: docDate,
     });
   }
+
   return {
     url,
-    title: clampText(paragraphs[0]?.split("\n")[0] || url, 140),
+    title: clampText(
+      slices[0]?.title || text.split("\n")[0] || url,
+      140,
+    ),
     date: docDate,
-    slices: ensureUniqueSliceIds(chunks),
+    slices: ensureUniqueSliceIds(slices),
     warnings: dedupeWarnings(warnings),
   };
 }
@@ -1135,6 +1211,29 @@ export function parseDocument({
     chartIdx += 1;
   }
 
+  // Standalone chart <img> tags outside <figure> with descriptive alt text
+  const cleanedWithoutFigures = cleaned.replace(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi, " ");
+  const chartImgRe = /<img\b([^>]*)>/gi;
+  let imgMatch;
+  while ((imgMatch = chartImgRe.exec(cleanedWithoutFigures)) !== null) {
+    const attrs = imgMatch[1];
+    const alt = decodeHtmlEntities(attrs.match(/\balt=["']([^"']+)["']/i)?.[1] || "").trim();
+    const src = attrs.match(/\bsrc=["']([^"']+)["']/i)?.[1] || "";
+    if (!alt || alt.length < 12) continue;
+    if (!/\b(chart|graph|diagram|plot|trend|inventory|revenue|breakdown|schedule)\b/i.test(`${alt} ${src}`)) {
+      continue;
+    }
+    const imgTitle = clampText(alt, 140);
+    slices.push({
+      slice_id: `chart-${String(chartIdx).padStart(2, "0")}-${slugify(imgTitle, "img")}`,
+      kind: "chart",
+      title: imgTitle,
+      content: `Chart image alt: ${alt}${src ? `\nImage src: ${src}` : ""}`,
+      date: extractNewestDateFromText(alt) || docDate,
+    });
+    chartIdx += 1;
+  }
+
   // 3. Extract prose sections split by headings.
   // Replace already-extracted tables with compact markers so giant tables aren't flattened into prose blobs,
   // and tag user-generated review/comment blocks clearly (fake-recall defense).
@@ -1158,7 +1257,7 @@ export function parseDocument({
       : heading || `Section ${sectionIdx}`;
 
     // Always chunk oversized content via multi-level splitter (\n\n -> \n -> sentence -> hard cap)
-    const bodyParts = splitOversizedText(text, 2800);
+    const bodyParts = splitOversizedText(text, 1800);
     if (bodyParts.length > 1) {
       for (let idx = 0; idx < bodyParts.length; idx += 1) {
         const partNum = idx + 1;
@@ -1219,20 +1318,31 @@ export function parseDocument({
   // Fallback: if no slices produced, expose stripped body (still chunked cleanly)
   const fullText = stripTags(cleaned);
   if (!slices.length) {
-    const fallbackParts = splitOversizedText(
-      fullText || "(No extractable text content found on this page.)",
-      2800,
-    );
-    fallbackParts.forEach((part, idx) => {
+    if (loginRequired && (!fullText || fullText.length < 120)) {
       slices.push({
-        slice_id: fallbackParts.length > 1 ? `sec-01-main-p${idx + 1}` : "sec-01-main",
+        slice_id: "sec-01-login-required",
         kind: "section",
-        title: fallbackParts.length > 1 ? `${title || "Main content"} (part ${idx + 1})` : title || "Main content",
-        content: part,
-        date: extractNewestDateFromText(part) || docDate,
-        hasVersionTimeline: hasVersionTimelineCue(part),
+        title: title || "Authentication required",
+        content:
+          "This page requires authentication or sign-in (HTTP 401/403 or login gate). No public evidence could be extracted without valid credentials.",
+        date: docDate,
       });
-    });
+    } else {
+      const fallbackParts = splitOversizedText(
+        fullText || "(No extractable text content found on this page.)",
+        1800,
+      );
+      fallbackParts.forEach((part, idx) => {
+        slices.push({
+          slice_id: fallbackParts.length > 1 ? `sec-01-main-p${idx + 1}` : "sec-01-main",
+          kind: "section",
+          title: fallbackParts.length > 1 ? `${title || "Main content"} (part ${idx + 1})` : title || "Main content",
+          content: part,
+          date: extractNewestDateFromText(part) || docDate,
+          hasVersionTimeline: hasVersionTimelineCue(part),
+        });
+      });
+    }
   }
 
   // Recover a reliable document date from extracted slices/tables if metadata lacked one

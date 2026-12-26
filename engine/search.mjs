@@ -60,11 +60,11 @@ const OFFICIAL_DOC_PREFIX_RE = /^(docs|developer|developers|support|legal|regula
 const COMMUNITY_FORUM_RE = /^(community|forum|forums|discuss|discussions|answers|qa)\./i;
 const THIRD_PARTY_BLOG_PATH_RE = /\/(blog|blogs|insights|showcase|guides?|articles?|news|resources|compare)\//i;
 const LOW_QUALITY_COPY_PATH_RE = /(creightonlrev|squarespace\.com\/static)/i;
-const SPAM_LISTICLE_RE = /\b(top\s+\d+\s+best|best\s+\d+\s+|we\s+reviewed|buyer'?s?\s+guide|affiliate\s+link|sponsored\s+post|click\s+here\s+to\s+buy)\b/i;
+const SPAM_LISTICLE_RE = /\b(top\s+\d+\s+best|best\s+\d+\s+|we\s+reviewed|buyer'?s?\s+guide|affiliate\s+link|sponsored\s+post|click\s+here\s+to\s+buy|ultimate\s+guide\s+to|promo\s+code|coupon\s+code|free\s+download\s+pdf)\b/i;
 const EMPIRICAL_BENCHMARK_RE = /\b(benchmark(?:ed|s|ing)?|we\s+tested|measured|load\s+test|throughput|latency|p95|p99|ops\/sec|jobs\/sec|rps|methodology|single\s+server)\b/i;
 
-function extractEditionYear(title = "", url = "") {
-  const s = `${title} ${url}`;
+function extractEditionYear(title = "", url = "", snippet = "") {
+  const s = `${title} ${url} ${snippet}`;
   const matches = [...s.matchAll(/\b(201[5-9]|202[0-9]|2030)\b/g)].map((m) => Number(m[1]));
   if (!matches.length) return null;
   return Math.max(...matches);
@@ -199,6 +199,9 @@ const ROLE_INTENT_HINTS = [
   { re: /\b(engineer|engineering|developer|sre|architect|devops)\b/i, hint: "limits memory cpu runtime" },
   { re: /\b(security|secops|infosec|ciso|appsec)\b/i, hint: "security isolation model vulnerabilities" },
   { re: /\b(compliance|legal|regulatory|counsel|audit)\b/i, hint: "official circular notification compliance" },
+  { re: /\b(disaster|relief|emergency|humanitarian|fema)\b/i, hint: "emergency relief deployment shelter" },
+  { re: /\b(festival|event|open-air|concert|fair)\b/i, hint: "festival event catering permit sanitation" },
+  { re: /\b(community|cooking|course|municipal|local\s+official|training)\b/i, hint: "community training kitchen licensing" },
 ];
 
 function expandRoleTerms(role) {
@@ -669,7 +672,7 @@ export function rankSearchCandidates(
   let newestEditionYear = null;
   if (!queryHasExplicitYear) {
     for (const item of deduped) {
-      const yr = extractEditionYear(item.title, item.url);
+      const yr = extractEditionYear(item.title, item.url, item.snippet);
       if (yr && (!newestEditionYear || yr > newestEditionYear)) {
         newestEditionYear = yr;
       }
@@ -735,27 +738,32 @@ export function rankSearchCandidates(
       (THIRD_PARTY_BLOG_PATH_RE.test(item.url) || LOW_QUALITY_COPY_PATH_RE.test(item.url));
     const forumPenalty = !item.isBenchmarkSource && isCommunityForumHost(item.url) ? -1.8 : 0;
     const blogPenalty = isThirdPartyBlogOrCopy ? -2.2 : 0;
-    const spamPenalty = SPAM_LISTICLE_RE.test(combined) ? -3.0 : 0;
+    const spamPenalty = SPAM_LISTICLE_RE.test(combined) ? -5.0 : 0;
     const empiricalBoost =
-      !SPAM_LISTICLE_RE.test(combined) && EMPIRICAL_BENCHMARK_RE.test(combined) ? 2.5 : 0;
+      !SPAM_LISTICLE_RE.test(combined) && EMPIRICAL_BENCHMARK_RE.test(combined) ? 3.5 : 0;
     const aggregatorPenalty = isLowQualityAggregatorHost(item.url) ? -3.0 : 0;
+    const irrelevancePenalty = !isRelevant && coreMatch < 1.5 ? -4.0 : 0;
 
     // Prefer newest conference/edition year when the user didn't specify an older year (A5-07)
     let editionBoost = 0;
     if (!queryHasExplicitYear && newestEditionYear && isRelevant) {
-      const yr = extractEditionYear(item.title, item.url);
+      const yr = extractEditionYear(item.title, item.url, item.snippet);
       if (yr) {
-        if (yr === newestEditionYear) editionBoost = 2.2;
-        else editionBoost = -Math.min(4.0, (newestEditionYear - yr) * 1.1);
+        if (yr === newestEditionYear) editionBoost = 2.8;
+        else editionBoost = -Math.min(5.0, (newestEditionYear - yr) * 1.4);
       }
     }
 
     const freshOk = isWithinFreshness(validDate, maxAgeDays, nowMs);
     let recencyBoost = 0;
-    if (validDate && !isLegalQuery) {
+    if (validDate && !isLegalQuery && !queryHasExplicitYear) {
       const ageDays = (nowMs - Date.parse(`${validDate}T00:00:00Z`)) / 86400000;
       if (Number.isFinite(ageDays) && ageDays >= -1) {
-        recencyBoost = Math.max(0, 1.5 - Math.max(0, ageDays) / 365);
+        if (ageDays <= 540) {
+          recencyBoost = Math.max(0, 4.0 * (1 - Math.max(0, ageDays) / 540));
+        } else {
+          recencyBoost = -Math.min(4.0, (ageDays - 540) / 365);
+        }
       }
     }
     const benchmarkBoost = item.isBenchmarkSource ? 3.0 : 0;
@@ -768,7 +776,7 @@ export function rankSearchCandidates(
     const trustWeight = isRelevant ? trust * 2.5 : trust * 0.5;
     const totalScore =
       coreMatch +
-      roleMatch * 1.5 +
+      roleMatch * 2.5 +
       exactTitleBoost +
       trustWeight +
       authorityBoost +
@@ -778,6 +786,7 @@ export function rankSearchCandidates(
       spamPenalty +
       empiricalBoost +
       aggregatorPenalty +
+      irrelevancePenalty +
       editionBoost +
       recencyBoost +
       benchmarkBoost;

@@ -305,6 +305,12 @@ export async function handleInspect(body) {
   const doc = await fetchAndParseDocument(body.url, account);
 
   const queryTerms = tokenizeQuery(body.query);
+  // Build adjacent 2-word query bigrams so exact metrics ("total assets", "net property")
+  // beat verbose prose sections that repeat single words like "assets" many times.
+  const queryBigrams = [];
+  for (let i = 0; i + 1 < queryTerms.length; i += 1) {
+    queryBigrams.push(`${queryTerms[i]} ${queryTerms[i + 1]}`);
+  }
   const wantsQuantitative =
     /\b(revenue|income|inventory|inventories|assets|liabilities|cash|eps|margin|sales|profit|loss|debt|equity|cost|price|pricing|fee|charge|limit|cpu|memory|weeks?|percent|%|billion|million|thousand|\$|₹|table|chart|figure|number|total|amount|circular|notification|index|list|schedule|msme|rbi|sebi|gst|mca|cbic)\b/i.test(
       body.query,
@@ -314,6 +320,10 @@ export async function handleInspect(body) {
   );
   const ranked = doc.slices.map((slice, index) => {
     let score = scoreTextMatch(slice.content, queryTerms, slice.title);
+    const lowerSlice = `${slice.title || ""} ${slice.content || ""}`.toLowerCase();
+    for (const bg of queryBigrams) {
+      if (lowerSlice.includes(bg)) score += 3.0;
+    }
     // Boost substantive tables/charts when the query seeks structured regulatory/financial evidence
     if (wantsQuantitative && (slice.kind === "table" || slice.kind === "chart")) {
       score += score > 0 ? 4.5 : 1.5;

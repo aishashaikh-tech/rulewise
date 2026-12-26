@@ -3,11 +3,11 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T23:25+05:30
+- **Last updated:** 2026-12-27T00:08+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` → `b5b2cf7` → `e8eac9b` → `85906d5` preserved intact. Submission-prep polish (`README.md` + `DashboardShell` error reset) committed on top of `85906d5`.
+- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` → `b5b2cf7` → `e8eac9b` → `85906d5` → `e030402` preserved intact. Accuracy sprint (Markdown table/heading slicing, 10-K bold headings + bigram ranking, standalone chart `<img>`/`type:'bar'`, recency/staleness scoring, role intent expansion, locked-page clarity, spam & irrelevance penalties) committed on top of `e030402`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
-- **Competition status:** All 5 final verification phases complete (`37/37` tests, `lint`, `build`, `MODE=check`, live RBI Dec 2026 table `date: 2026-12-22`, `warnings: []`, 0 tracked secrets). **Ready for `MODE=final` (and optional `MODE=practice` sanity check) pending user approval.** Do NOT run `MODE=final` or `git push` without explicit user approval.
+- **Competition status:** Latest practice score reported at **`3/55`**. Accuracy sprint completed locally (`44/44` tests passing, `lint`, `build`, `MODE=check` passing). **Do NOT run `MODE=practice`, `MODE=final`, or `git push` without explicit user approval.**
 
 ---
 
@@ -52,7 +52,7 @@ Browser ──GET/POST──▶ Next.js App Router (:3000)        │ server-sid
 | You.com integration | Verified live | `YDC_API_KEY` is saved in `.env.local` (gitignored). Verified `POST https://ydc-index.io/v1/search` (with `429`/`503` retry) and `POST https://ydc-index.io/v1/contents`. |
 | Strict freshness | Fixed & tested | `engine/search.mjs` strictly drops stale/undated items when `freshness.max_age_days` is set (returns `[]` if zero qualify). Benchmark `source.search_url` now fetches up to 4 top undated pages briefly to recover real page dates before filtering. |
 | Source quality & role ranking | Improved & tested | Separates official docs (`developers.*`, `docs.*`) from community forums (`community.*`, `forum.*`), boosts primary legal opinions (`courtlistener.com`, `govinfo.gov`, `justia.com`), expands role intent concisely, boosts Indian regulatory domains when relevant, and penalises blogs/Scribd/law-review copies. |
-| Unit & regression tests | 37/37 passing | `engine/search.test.mjs` (9) + `engine/engine.test.mjs` (9) + `engine/practice-regressions.test.mjs` (10) + `engine/sprint.test.mjs` (5) + `engine/rbi-evidence.test.mjs` (4). |
+| Unit & regression tests | 44/44 passing | `search.test.mjs` (9) + `engine.test.mjs` (9) + `practice-regressions.test.mjs` (10) + `sprint.test.mjs` (5) + `rbi-evidence.test.mjs` (4) + `accuracy-sprint.test.mjs` (7). |
 | First `MODE=practice` run | Completed (0/14) | 14 of 14 tasks played, `0 solved`. No local logs saved by `run-benchmark.sh`; private result URL/handle kept confidential. Do not re-run until user approves. |
 | Official runner (`run-benchmark.sh`) | Untouched | SHA-256 verified identical to official download. Kept untracked; do NOT modify/delete. |
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
@@ -102,6 +102,7 @@ Committed separately after baseline `76b8a3f` (keep `run-benchmark.sh` untracked
 - `src/app/page.tsx` — updated pipeline status badges (`Live (:8787)`)
 - `engine/sprint.test.mjs` — 5 sprint tests verifying strict byte-size caps, in-flight fetch coalescing, inline `<span>`/XBRL numbers, legal citation ranking, and version timeline cues
 - `engine/rbi-evidence.test.mjs` — 3 regression tests for `DD.MM.YYYY` dates, RBI `role="main"` scoping, circular table link preservation, nav/footer/year-filter stripping, and false-positive `OUTDATED` prevention
+- `engine/accuracy-sprint.test.mjs` — 7 regression tests for Markdown tables/headings, 10-K bold headers + metric bigrams, standalone chart `<img>`/`type:'bar'`, 2026 vs 2019 recency when `freshness=null`, role-specific ranking (`B9-1`), locked/empty `login_required` clarity, and off-topic domain penalty
 - `HANDOFF.md` — this continuity file
 - Untracked (kept outside commits): `run-benchmark.sh` (official downloaded runner)
 
@@ -118,7 +119,7 @@ npm run engine
 # or: node engine/server.mjs --port 8787
 
 # Run all engine unit & regression tests (needs loopback TCP for mock-site tests)
-node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs engine/rbi-evidence.test.mjs
+node --test engine/*.test.mjs
 
 # Run website lint & production build
 npm run lint
@@ -136,7 +137,7 @@ ENGINE_CMD="node engine/server.mjs --port 8787" PORT=8787 MODE=check QUERY="Rese
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `node --test engine/search.test.mjs engine/engine.test.mjs engine/practice-regressions.test.mjs engine/sprint.test.mjs engine/rbi-evidence.test.mjs` | PASS | 37/37 passed (171ms) — includes per-slice `OUTDATED` isolation and `Month DD, YYYY` / `DD.MM.YYYY` / `DD-MM-YYYY` date extraction |
+| `node --test engine/*.test.mjs` | PASS | 44/44 passed (175ms) — includes Markdown tables/headings, 10-K bigram + bold-heading ranking, recency/role/locked-page/irrelevance tests |
 | Live RBI `/open` date & warning checks | PASS | `BS_CircularIndexDisplay.aspx` → `date: 2026-12-22`, `warnings: []`; `NotificationUser.aspx` → `date: 2026-12-24`, `warnings: []`; `NotificationUser.aspx?Id=13290` → `date: 2026-04-01`, `warnings: []` |
 | `npm run lint` | PASS | 0 errors, 0 warnings |
 | `npm run build` | PASS | Compiled in 237ms, TS finished in 568ms; `/`, `/dashboard`, `/_not-found` static; `/api/{find,inspect,open}` dynamic |

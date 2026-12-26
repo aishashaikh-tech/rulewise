@@ -82,7 +82,14 @@ export function looksLikeLoginPage(status, html, finalUrl = "") {
   const softGateMatch =
     /\b(sign\s*in|log\s*in|register|create\s+an?\s+account)\s+(to\s+(view|read|see|unlock|access)\s+(the\s+)?(\d+\s+)?(replies|comments|answers|posts|thread|content|full\s+article)|required\s+to\s+(view|read|see))\b/i.test(
       plainText,
-    ) || /\b\d+\s+(replies|comments|answers)\s+(hidden|behind\s+(a\s+)?login|require\s+(sign\s*in|login))\b/i.test(plainText);
+    ) ||
+    /\b\d+\s+(replies|comments|answers)\s+(hidden|behind\s+(a\s+)?login|require\s+(sign\s*in|login))\b/i.test(
+      plainText,
+    ) ||
+    (/\b(you\s+must\s+(?:be\s+)?(?:logged|signed)\s+in|please\s+log\s*in\s+to\s+continue|members?\s+only|account\s+required|access\s+denied)\b/i.test(
+      plainText,
+    ) &&
+      plainText.length < 1800);
   if (softGateMatch) return true;
   if (!hasPasswordInput) return false;
   // Require a sign-in cue AND short visible content so a header login modal doesn't false-positive
