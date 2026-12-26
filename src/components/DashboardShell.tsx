@@ -159,6 +159,9 @@ export function DashboardShell() {
     }
     setFindLoading(true);
     setFindError(null);
+    setInspectError(null);
+    setOpenError(null);
+    setStageWarning(null);
     setHasSearched(true);
     setSelectedUrl(null);
     setOutline([]);

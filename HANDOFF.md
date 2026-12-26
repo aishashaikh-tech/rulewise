@@ -3,11 +3,11 @@
 > **Purpose:** Persistent continuity file so any new agent (or human) can pick up immediately if a session terminates.
 > **Rule:** Update this file whenever code, tests, running processes, or benchmark status change. **Never write API keys, passwords, cookies, or `.env.local` contents here.**
 
-- **Last updated:** 2026-12-26T23:05+05:30
+- **Last updated:** 2026-12-26T23:25+05:30
 - **Workspace:** `/Users/justmac/Documents/Rulewise`
-- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` → `b5b2cf7` → `e8eac9b` preserved intact. Per-slice `OUTDATED` scoping and `Month DD, YYYY` / `DD-MM-YYYY` table date fixes committed on top of `e8eac9b`.
+- **Git branch / baseline commit:** `main`; history `76b8a3f` → `7f0db1f` → `e23a09c` → `a3b9921` → `b5b2cf7` → `e8eac9b` → `85906d5` preserved intact. Submission-prep polish (`README.md` + `DashboardShell` error reset) committed on top of `85906d5`.
 - **Hackathon track:** You.com — Freshness & Version Drift (Hack the Flame 2.0 / FLAMSHIFT)
-- **Competition status:** Latest practice score reported at **`3/40`**. Both the standalone engine (`:8787`) and the Next.js website (`:3000` → `/api/find`, `/api/inspect`, `/api/open`) are now wired end-to-end and verified. **Do NOT run `MODE=practice`, `MODE=final`, or `git push` without explicit user approval.**
+- **Competition status:** All 5 final verification phases complete (`37/37` tests, `lint`, `build`, `MODE=check`, live RBI Dec 2026 table `date: 2026-12-22`, `warnings: []`, 0 tracked secrets). **Ready for `MODE=final` (and optional `MODE=practice` sanity check) pending user approval.** Do NOT run `MODE=final` or `git push` without explicit user approval.
 
 ---
 
@@ -58,8 +58,8 @@ Browser ──GET/POST──▶ Next.js App Router (:3000)        │ server-sid
 | `.env.local` | Exists, gitignored | Contains `YDC_API_KEY` (length 65, non-placeholder). **Do not read, print, log, or modify.** |
 
 ### Running Processes (as of last update)
-- **Port `3000` (Next.js dev server):** **STOPPED** (earlier daemon `task-434` canceled on turn end). Start with `npm run dev`.
-- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (earlier daemon `task-433` canceled on turn end). Start with `npm run engine` for website use, or leave free for `run-benchmark.sh`.
+- **Port `3000` (Next.js dev server):** **RUNNING** (external `PID 14269` listening on `:3000`, verified HTTP 200 on `/` and `/dashboard`).
+- **Port `8787` (Benchmark engine):** **STOPPED / FREE** (cleaned up after `MODE=check` so port `8787` is ready for `run-benchmark.sh` or `npm run engine`).
 
 ---
 
